@@ -1,4 +1,8 @@
-# 伴语 V1.0 独立工程验收
+# 伴语工程验收
+
+V1.1 最终指标、分项结论和复跑入口见[专项优化报告](V1_1_OPTIMIZATION_REPORT.md)。
+
+## V1.0 独立工程验收
 
 本轮从 `003afb3f44bdad3a01c19c58330a25d7fe786801` 开始。Windows 演示采用 Mock、真实 BGE、PostgreSQL/pgvector 与 Redis。百炼使用单独的手动工作流。按提交查询的工程 CI、质量、SSE 运行号及最终结论登记在 PR #1，便于从同一 SHA 找到日志和归档。[当前验收 PR](https://github.com/zuiaiyenai/emotion-companion/pull/1)
 
