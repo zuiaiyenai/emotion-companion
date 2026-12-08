@@ -11,7 +11,8 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 class Client:
     def __init__(self, base):
         self.base = base
-        self.open = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar())).open
+        self.cookies = http.cookiejar.CookieJar()
+        self.open = build_opener(HTTPCookieProcessor(self.cookies)).open
 
     def request(self, method, route, data=None, *, status=200, form=False, stream=False):
         headers = {"Accept": "text/event-stream, application/json"} if stream else {}

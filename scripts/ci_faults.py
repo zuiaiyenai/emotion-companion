@@ -1,4 +1,5 @@
 """Exercise commit failure and Agent loss only in this project's ephemeral hosted CI."""
+import base64
 import os
 from pathlib import Path
 import signal
@@ -54,7 +55,15 @@ def main():
     finally:
         agent.terminate()
         agent.wait(timeout=15)
-    print("Assistant write rollback, Agent unavailable and recovery verified")
+    encoded = next(cookie.value for cookie in owner.cookies if cookie.name == "SESSION")
+    session_id = str(uuid.UUID(base64.b64decode(encoded + "==").decode("ascii")))
+    key = "companion:sessions:sessions:" + session_id
+    redis = ["docker", "compose", "exec", "-T", "redis", "redis-cli", "--raw"]
+    assert int(subprocess.check_output(redis + ["TTL", key])) > 0
+    assert int(subprocess.check_output(redis + ["PEXPIRE", key, "10"])) == 1
+    time.sleep(.1)
+    assert owner.request("GET","/api/auth/me",status=401)["code"] == "unauthorized"
+    print("Assistant write rollback, Agent recovery and real Redis session expiry verified")
 
 
 if __name__ == "__main__":
