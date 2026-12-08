@@ -1,53 +1,72 @@
+param([switch]$UseExistingDataServices)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
+. "$PSScriptRoot/managed-process.ps1"
+if (-not (Test-Path .artifacts/ide/dev.json)) {
+    $provider = if ($env:AGENT_PROVIDER) { $env:AGENT_PROVIDER } else { 'mock' }
+    ./scripts/prepare-ide.ps1 -BackendPort 8080 -Provider $provider -Rag:($env:RAG_ENABLED -eq 'true')
+}
 . ./scripts/setup.ps1
+$profileData = Get-Content -Raw .artifacts/ide/dev.json | ConvertFrom-Json
+$env:POSTGRES_PORT = [string]$profileData.postgresPort
+$env:REDIS_PORT = [string]$profileData.redisPort
+$env:BACKEND_URL = "http://127.0.0.1:$($profileData.backendPort)"
+$webUrl = "http://127.0.0.1:$($profileData.webPort)"
+$agentUrl = "http://127.0.0.1:$($profileData.agentPort)"
 $state = Join-Path $root '.artifacts/services.json'
 New-Item -ItemType Directory -Path (Split-Path $state) -Force | Out-Null
 if (Test-Path $state) {
     $recorded = @(Get-Content -Raw $state | ConvertFrom-Json)
     $live = @($recorded | Where-Object {
-        $proc = Get-Process -Id $_.Id -ErrorAction SilentlyContinue
-        $proc -and $proc.Path -eq $_.Path -and $proc.StartTime.ToUniversalTime().Ticks -eq ([DateTimeOffset]::Parse($_.Started)).UtcTicks
+        Get-CompanionProcess $_
     })
-    if ($live.Count -eq 3) { Write-Host 'Already started: http://127.0.0.1:5173'; return }
+    if ($live.Count -eq 3) { Write-Host 'Project application processes are already running.'; return }
     if ($live.Count) { throw 'Partial session detected. Run stop-dev.ps1 before retrying.' }
     Remove-Item -LiteralPath $state
 }
-if (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in 8010,8080,5173) {
-    throw 'An application port is occupied. Check 8010, 8080 and 5173.'
+if (Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object LocalPort -in $profileData.agentPort,$profileData.backendPort,$profileData.webPort) {
+    throw 'A configured application port is occupied. Check .artifacts/ide/dev.json.'
 }
-docker compose up -d --wait
-if ($LASTEXITCODE) { throw 'Data services failed to start' }
+if (-not $UseExistingDataServices) {
+    if ($profileData.database -ne 'emotion_companion') { throw 'Compose initializes emotion_companion. For an existing audit database select -UseExistingDataServices.' }
+    docker compose up -d --wait
+    if ($LASTEXITCODE) { throw 'Data services failed to start' }
+}
 if (-not (Test-Path .venv/Scripts/python.exe)) { py -3.12 -m venv .venv }
-& ./.venv/Scripts/python.exe -m pip install -r agent/requirements-test.txt
+$requirements = if ($profileData.rag) { 'agent/requirements-rag.txt' } else { 'agent/requirements-test.txt' }
+& ./.venv/Scripts/python.exe -m pip install -r $requirements
 if ($LASTEXITCODE) { throw 'Python dependency installation failed' }
 mvn -B -ntp -f backend/pom.xml package
 if ($LASTEXITCODE) { throw 'Maven package failed' }
-npm.cmd --prefix web ci
-if ($LASTEXITCODE) { throw 'Frontend dependency installation failed' }
+if (-not (Test-Path web/node_modules/.bin/vite.cmd)) {
+    npm.cmd --prefix web ci
+    if ($LASTEXITCODE) { throw 'Frontend dependency installation failed' }
+}
 $jar = (Get-ChildItem backend/target/*.jar | Select-Object -First 1).FullName
 $services = @()
 function Start-CompanionProcess($name,$exe,$arguments,$directory) {
     $out = Join-Path $root ".artifacts/$name.log"
     $err = Join-Path $root ".artifacts/$name-error.log"
     $p = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $directory -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError $err -PassThru
-    $script:services += @{Id=$p.Id; Started=$p.StartTime.ToUniversalTime().ToString('o'); Path=$p.Path}
+    # Read both fields through the same Windows process API used at stop time.
+    $expected = [IO.Path]::GetFullPath($exe)
+    for ($attempt=0; $attempt -lt 30; $attempt++) {
+        $observed = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $p.Id)
+        if ($observed.ExecutablePath -eq $expected) { break }
+        if ($p.HasExited) { throw "$name exited during launch; see .artifacts logs" }
+        Start-Sleep -Milliseconds 100
+    }
+    if ($observed.ExecutablePath -ne $expected) { throw "Could not identify started $name process $($p.Id)" }
+    $script:services += @{Id=$p.Id; CreationTicks=[string]$observed.CreationDate.ToUniversalTime().Ticks; Path=$expected}
     ConvertTo-Json -InputObject $script:services | Set-Content -LiteralPath $state
 }
-Start-CompanionProcess 'agent' "$root/.venv/Scripts/python.exe" '-m uvicorn companion_agent.main:app --host 127.0.0.1 --port 8010' "$root/agent"
-$externalSettings = @{}
-foreach ($name in 'SPRING_CONFIG_ADDITIONAL_LOCATION','SPRING_PROFILES_ACTIVE','MANAGEMENT_SERVER_PORT') {
-    $externalSettings[$name] = [Environment]::GetEnvironmentVariable($name,'Process')
-    [Environment]::SetEnvironmentVariable($name,$null,'Process')
-}
-try {
-    Start-CompanionProcess 'backend' (Get-Command java.exe).Source "-jar `"$jar`" --server.port=8080" "$root/backend"
-} finally {
-    foreach ($name in $externalSettings.Keys) { [Environment]::SetEnvironmentVariable($name,$externalSettings[$name],'Process') }
-}
-Start-CompanionProcess 'web' (Get-Command node.exe).Source 'node_modules/vite/bin/vite.js --strictPort' "$root/web"
-foreach ($url in 'http://127.0.0.1:8010/health','http://127.0.0.1:8080/health','http://127.0.0.1:5173') {
+Start-CompanionProcess 'agent' "$root/.venv/Scripts/python.exe" 'dev.py' "$root/agent"
+[xml]$runConfig = Get-Content -Raw -LiteralPath "$root/backend/.run/Companion Backend.run.xml"
+$parameters = ($runConfig.component.configuration.option | Where-Object name -eq 'PROGRAM_PARAMETERS').value
+Start-CompanionProcess 'backend' (Get-Command java.exe).Source "-jar `"$jar`" $parameters" "$root/backend"
+Start-CompanionProcess 'web' (Get-Command node.exe).Source "node_modules/vite/bin/vite.js --port $($profileData.webPort) --strictPort" "$root/web"
+foreach ($url in "$agentUrl/health","$env:BACKEND_URL/actuator/health/readiness",$webUrl) {
     $ready = $false
     for ($i=0; $i -lt 45; $i++) {
         try { $null = Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 2; $ready=$true; break }
@@ -55,4 +74,4 @@ foreach ($url in 'http://127.0.0.1:8010/health','http://127.0.0.1:8080/health','
     }
     if (-not $ready) { throw "Startup failed at $url. Check .artifacts logs." }
 }
-Write-Host 'http://127.0.0.1:5173'
+Write-Host $webUrl
