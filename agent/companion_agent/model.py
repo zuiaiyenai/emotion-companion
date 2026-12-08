@@ -81,7 +81,7 @@ class QwenModel:
             model=os.getenv("QWEN_MODEL", "qwen-plus"),
             base_url=os.getenv("QWEN_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
             api_key=os.environ["DASHSCOPE_API_KEY"],
-            timeout=19, max_retries=0, max_tokens=700,
+            timeout=12, max_retries=1, max_tokens=700,
             extra_body={"enable_thinking": False},
         )
         self.classifier = self.chat.with_structured_output(Classification, method="json_mode")
@@ -97,8 +97,16 @@ class QwenModel:
             {"intent": result.intent, "emotion": result.emotion, "preferences": request.memories, "sources": passages},
             ensure_ascii=False,
         )
-        messages = [SystemMessage(content=REPLY_PROMPT + "\n上下文 JSON：\n" + context)]
-        for message in request.history:
+        messages = [SystemMessage(content=REPLY_PROMPT), HumanMessage(content="参考数据 JSON：\n" + context)]
+        # Reserve room for the current request, preferences, sources and reply.
+        remaining = max(0, 10000 - len(context) - len(request.text))
+        recent = []
+        for message in reversed(request.history):
+            if len(message.text) > remaining:
+                break
+            recent.append(message)
+            remaining -= len(message.text)
+        for message in reversed(recent):
             cls = HumanMessage if message.role == "user" else AIMessage
             messages.append(cls(content=message.text))
         messages.append(HumanMessage(content=request.text))

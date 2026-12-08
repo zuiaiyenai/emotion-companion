@@ -59,7 +59,8 @@ def test_advice_grounds_short_followup_and_returns_only_cited_card(rig):
     )
     chunks = [json.loads(line) for line in response.text.splitlines()]
     assert response.headers["content-type"].startswith("application/x-ndjson")
-    assert [chunk["type"] for chunk in chunks] == ["delta", "delta", "done"]
+    assert [chunk["type"] for chunk in chunks] == ["delta", "done"]
+    assert chunks[0]["text"] == chunks[-1]["reply"]["text"]
     assert knowledge.queries == ["明天有答辩。开场前能做点什么？"]
     assert chunks[-1]["reply"]["sources"] == [
         {"ref": "S1", "title": "回到当下", "url": "https://example.org/ground"}

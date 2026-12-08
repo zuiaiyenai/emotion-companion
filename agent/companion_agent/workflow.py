@@ -51,7 +51,7 @@ class Workflow:
                 return {"assessment": await self.model.classify(request)}
         except Exception as error:
             logger.warning("classification_failed type=%s", type(error).__name__)
-            return {"assessment": Classification(intent="clarify", emotion="unclear", risk="ordinary")}
+            return {"assessment": Classification(intent="listen", emotion="unclear", risk="concern")}
 
     def next_node(self, state: ChatState) -> str:
         assessment = state["assessment"]
@@ -89,9 +89,13 @@ class Workflow:
             if length > 6000:
                 raise ValueError("response limit exceeded")
             parts.append(token)
-            writer({"type": "delta", "text": token})
+            # Validate the complete answer before exposing any model output.
         text = "".join(parts).strip()
         used = dict.fromkeys(CITATION.findall(text))
+        if not text or any(ref not in cards for ref in used) or re.search(r"(?:https?://|www\\.)", text, re.I):
+            text = "我们可以先聊聊眼下最需要支持的那件事。你希望先从哪里开始？"
+            used = {}
+        writer({"type": "delta", "text": text})
         sources = [Source(ref=ref, title=cards[ref].title, url=cards[ref].source_url) for ref in used if ref in cards]
         return {"result": ChatResult(text=text, mode=assessment.intent, sources=sources)}
 

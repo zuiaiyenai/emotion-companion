@@ -45,6 +45,8 @@ Java 运行并完成迁移后，在仓库根目录另开终端。以下连接信
 
 启用百炼时，在启动 Agent 的同一个终端将 AGENT_PROVIDER 设置为 qwen，并通过本机环境注入 DASHSCOPE_API_KEY。可用 QWEN_MODEL 选择模型，默认 qwen-plus。Java 和 Agent 使用同一个 AGENT_TOKEN，由 setup.ps1 生成。宿主端口和本机默认连接值见 compose.yaml 与 backend/src/main/resources/application.yml。
 
+模型生成的正文经 Agent 完整校验后通过 SSE 发送。明确危机表达使用固定支持文本。该模式以审查为先，用户看见的增量事件不代表逐 token 转发。
+
 ## 验证
 
     mvn -f backend/pom.xml test
