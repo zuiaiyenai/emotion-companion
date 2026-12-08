@@ -50,7 +50,13 @@ def run(base, agent, dsn, output):
                 try:
                     values.append(measure(clients[index], paths[index]))
                 except HTTPError as err:
-                    errors["http_" + str(err.code)] += 1
+                    code = "http_" + str(err.code)
+                    if err.code == 503:
+                        payload = json.load(err)
+                        if (payload.get("code") != "agent_busy" or "turnId" in payload
+                                or not (err.headers.get("Retry-After") or "").isdigit()):
+                            code = "unexpected_503"
+                    errors[code] += 1
                     err.close()
                 except (OSError, RuntimeError) as err:
                     errors[type(err).__name__] += 1
@@ -72,6 +78,9 @@ def run(base, agent, dsn, output):
         with psycopg.connect(dsn) as db:
             counts = dict(db.execute("""SELECT status, count(*) FROM chat_turn
                 WHERE conversation_id = ANY(%s) GROUP BY status""", (ids,)).fetchall())
+            messages = dict(db.execute("""SELECT role, count(*) FROM chat_message m
+                JOIN chat_turn t ON m.turn_id=t.id WHERE t.conversation_id=ANY(%s)
+                GROUP BY role""", (ids,)).fetchall())
             invalid = db.execute("""SELECT count(*) FROM (
                 SELECT t.id FROM chat_turn t LEFT JOIN chat_message m ON m.turn_id=t.id
                 WHERE t.conversation_id = ANY(%s) GROUP BY t.id
@@ -83,9 +92,10 @@ def run(base, agent, dsn, output):
                       requests=attempted, successes=len(samples), errors=dict(errors),
                       error_rate=round(errors.total()/attempted, 5), requests_per_second=round(attempted/duration, 2),
                       first_delta_ms=percentiles([x[0] for x in samples]),
-                      complete_ms=percentiles([x[1] for x in samples]), db_turns=counts,
+                      complete_ms=percentiles([x[1] for x in samples]), db_turns=counts, messages=messages, hanging=counts.get("generating", 0),
                       consistent=invalid == 0 and counts.get("completed", 0) == len(samples)
-                      and counts.get("generating", 0) == 0)
+                      and sum(counts.values()) == len(samples)
+                      and errors.total() == errors["http_503"])
         reports.append(report)
         output.write_text(json.dumps(reports, indent=2), encoding="utf-8")
         print(json.dumps(report), flush=True)

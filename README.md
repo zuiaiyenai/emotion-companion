@@ -4,7 +4,9 @@
 
 首版用于个人开发和演示。默认使用模拟模型。启用百炼后，生成所需的当前消息、近期对话和已启用的记忆会发给模型服务。
 
-## V1 工程验收
+## 工程验收
+
+V1.1 包含冻结集检索对照、Java 真实库测试与繁忙重试。Windows 演示为 Mock + 真实 BGE/pgvector。百炼密钥可通过 PyCharm 环境或受掩码的终端输入配置。[V1.1 专项报告](docs/V1_1_OPTIMIZATION_REPORT.md) · [安全配置](docs/DEPLOYMENT.md)
 
 最新测试、缺陷和未完成的审核见 [独立验收报告](docs/FINAL_ACCEPTANCE_REPORT.md)。早期里程碑见 [实施进度](docs/IMPLEMENTATION_PROGRESS.md)。架构、数据和接口见 [系统架构](docs/ARCHITECTURE.md)、[数据库](docs/DATABASE_DESIGN.md)、[HTTP 契约](docs/API_DESIGN.md)。检索质量见 [原生 pgvector 实测](docs/RAG_EVALUATION_REPORT.md)。运行方式见 [部署说明](docs/DEPLOYMENT.md)。求职演示见 [五分钟演示](docs/DEMO_SCRIPT.md) 和 [面试题](docs/JAVA_AI_INTERVIEW_GUIDE.md)。
 

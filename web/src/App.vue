@@ -17,6 +17,9 @@ const messages = ref<Message[]>([])
 const memories = ref<Memory[]>([])
 const input = ref('')
 const sending = ref(false)
+const coolingDown = ref(false)
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retryDraft: { conversation: string; text: string; clientId: string } | undefined
 const pendingUser = ref('')
 const partial = ref('')
 const memoryDraft = ref('')
@@ -101,7 +104,7 @@ async function scrollToEnd() {
 async function send() {
   const owner = user.value
   const text = input.value.trim()
-  if (!owner || !text || sending.value || running.value) return
+  if (!owner || !text || sending.value || coolingDown.value || running.value) return
   error.value = ''
   sending.value = true
   pendingUser.value = text
@@ -109,6 +112,9 @@ async function send() {
   input.value = ''
   streamController = new AbortController()
   let id = active.value
+  const clientId = retryDraft && retryDraft.conversation === id && retryDraft.text === text
+    ? retryDraft.clientId : crypto.randomUUID()
+  retryDraft = undefined
   try {
     if (!id) {
       const conversation = await api<Conversation>('/api/conversations', json('POST', {
@@ -119,7 +125,7 @@ async function send() {
       active.value = id
       conversations.value.unshift(conversation)
     }
-    await streamTurn(id, text, crypto.randomUUID(), part => {
+    await streamTurn(id, text, clientId, part => {
       if (owner !== user.value) return
       partial.value += part
       void scrollToEnd()
@@ -127,7 +133,14 @@ async function send() {
   } catch (cause) {
     if (owner !== user.value) return
     error.value = errorText(cause)
-    if (!id || (cause instanceof ApiError && [400, 401, 403, 429].includes(cause.status))) {
+    if (id && cause instanceof ApiError && cause.status === 503 && cause.code === 'agent_busy' && !cause.turnId) {
+      const seconds = cause.retryAfter || 2
+      retryDraft = { conversation: id, text, clientId }
+      input.value = text
+      coolingDown.value = true
+      error.value = `服务繁忙，本条消息尚未受理。请等待 ${seconds} 秒后点击发送重试。`
+      retryTimer = setTimeout(() => { coolingDown.value = false }, seconds * 1000)
+    } else if (!id || (cause instanceof ApiError && [400, 401, 403, 429].includes(cause.status))) {
       input.value = text
     }
   } finally {
@@ -245,6 +258,9 @@ async function removeMemory(item: Memory) {
 }
 
 function expired() {
+  clearTimeout(retryTimer)
+  coolingDown.value = false
+  retryDraft = undefined
   signingUp.value = false
   streamController?.abort()
   sending.value = false
@@ -278,6 +294,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  clearTimeout(retryTimer)
   window.removeEventListener('companion:expired', expired)
   clearInterval(interval)
   streamController?.abort()
@@ -352,7 +369,7 @@ onUnmounted(() => {
         <form @submit.prevent="send">
           <textarea v-model="input" aria-label="输入消息" placeholder="说说此刻的感受…" rows="2" maxlength="2000"
             @keydown="onComposerKey" />
-          <button class="primary" :disabled="sending || running || !input.trim()">发送</button>
+          <button class="primary" :disabled="sending || coolingDown || running || !input.trim()">发送</button>
         </form>
         <small>AI 文字陪伴，不提供诊断或治疗。真实模型模式会将对话上下文发给模型服务。</small>
       </div>

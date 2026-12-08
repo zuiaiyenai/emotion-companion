@@ -16,7 +16,7 @@ interface Csrf { headerName: string; token: string }
 let csrf: Csrf | undefined
 
 export class ApiError extends Error {
-  constructor(readonly status: number, readonly code: string) {
+  constructor(readonly status: number, readonly code: string, readonly retryAfter = 0, readonly turnId?: string) {
     super(code)
   }
 }
@@ -34,10 +34,14 @@ async function fetchRequest(path: string, options: RequestInit = {}) {
   }
   const response = await fetch(path, { ...options, headers, credentials: 'same-origin' })
   if (!response.ok) {
-    const body: { code?: string } = await response.json().catch(() => ({}))
+    const body: { code?: string; turnId?: string } = await response.json().catch(() => ({}))
     if (response.status === 401 || response.status === 403) resetCsrf()
     if (response.status === 401 && body.code === 'unauthorized') window.dispatchEvent(new Event('companion:expired'))
-    throw new ApiError(response.status, body.code ?? 'request_failed')
+    const retry = response.headers.get('Retry-After')
+    const seconds = retry && /^\d+$/.test(retry) ? Number(retry)
+      : Math.ceil((Date.parse(retry ?? '') - Date.now()) / 1000)
+    const delay = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 2147483) : 0
+    throw new ApiError(response.status, body.code ?? 'request_failed', delay, body.turnId)
   }
   return response
 }

@@ -76,3 +76,7 @@ docker compose -f compose.yaml -f compose.app.yaml restart web
 ~~~
 
 脚本在事务内创建一个新角色，遇到已存在的角色会回滚。请在部署凭据管理中保存这个新密码。Java 运行时只取得该角色的业务表权限，读卡仍由 Python 的独立账号完成。后续数据库升级使用迁移身份单独执行。CI 在临时库验证业务请求，并检查活动连接的角色、数据库管理权限和知识卡写权限。[角色脚本](../infra/provision-runtime.sql)
+
+## V1.1 本机联调
+
+本次专项演示使用独立端口。前端为 http://127.0.0.1:15195，Java 为 18185，Agent 为 18115。Agent 使用 Mock 和本地 BGE/pgvector。百炼启用步骤见上文；本机进程、用户、机器及项目环境均缺少 DASHSCOPE_API_KEY，LOCAL_REAL_MODEL 为 BLOCKED。

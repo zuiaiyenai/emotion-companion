@@ -31,7 +31,8 @@ class ChatState(TypedDict, total=False):
 
 
 def retrieval_query(current: str, previous_user: str | None) -> str:
-    if previous_user and len(current) < 28:
+    if (previous_user and len(current) < 28
+            and not re.match(r"^(?:换个话题|另外|对了|顺便|题外话|不过我现在)", current.lstrip())):
         return previous_user[:180] + "。" + current
     return current
 

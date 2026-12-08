@@ -73,7 +73,7 @@ class ChatController {
     @PostMapping(value = "/api/conversations/{id}/turns", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     SseEmitter send(Principal principal, @PathVariable String id, @Valid @RequestBody Send message) {
         limits.check("chat:" + principal.getName(), 15);
-        return streaming.start(store.begin(id, principal.getName(), message));
+        return streaming.start(id, principal.getName(), message);
     }
 
     @GetMapping("/api/memories")

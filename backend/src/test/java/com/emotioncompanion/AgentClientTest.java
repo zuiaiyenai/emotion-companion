@@ -61,11 +61,16 @@ class AgentClientTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"unknown-ref", "text-mismatch", "unknown-mode", "duplicate-ref"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"unknown-ref", "text-mismatch", "unknown-mode", "duplicate-ref",
+            "wrong-source-url", "empty-source-title", "wrong-label", "unused-source"})
     void malformedFinalReplyNeverReachesTheBrowser(String problem) throws Exception {
         String text = "unknown-ref".equals(problem) ? "答复 [S2]" : "答复 [S1]";
         String delta = "text-mismatch".equals(problem) ? "先前的草稿" : text;
-        var source = new Source("S1", "知识卡", "https://www.who.int/zh/news-room/questions-and-answers/item/stress");
+        var source = new Source("wrong-label".equals(problem) ? "S4" : "S1",
+                "empty-source-title".equals(problem) ? "" : "知识卡",
+                "wrong-source-url".equals(problem) ? "https://example.org/unregistered"
+                        : "https://www.who.int/zh/news-room/questions-and-answers/item/stress");
+        if ("unused-source".equals(problem)) { text = "没有引用"; delta = text; }
         var reply = new AgentReply(text, "unknown-mode".equals(problem) ? "other" : "advice",
                 "duplicate-ref".equals(problem) ? List.of(source, source) :
                 "unknown-ref".equals(problem) ? List.of() : List.of(source));
@@ -90,6 +95,50 @@ class AgentClientTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"duplicate-done", "upstream-timeout", "invalid-json",
+            "unknown-event", "missing-text", "http-failure", "provider-failure"})
+    void internalStreamTerminatesOnceOrReportsTheUpstreamFailure(String fixture) throws Exception {
+        var json = JsonMapper.builder().build();
+        var reply = new AgentReply("已收到", "chat", List.of());
+        String done = json.writeValueAsString(new AgentEvent("done", null, reply, null));
+        String record = switch (fixture) {
+            case "duplicate-done" -> json.writeValueAsString(new AgentEvent("delta", reply.text(), null, null))
+                    + "\n" + done + "\n" + done;
+            case "upstream-timeout" -> json.writeValueAsString(new AgentEvent("error", null, null, "agent_timeout"));
+            case "provider-failure" -> json.writeValueAsString(new AgentEvent("error", null, null, "provider_failed"));
+            case "missing-text" -> json.writeValueAsString(new AgentEvent("delta", null, null, null));
+            case "invalid-json" -> "{";
+            default -> json.writeValueAsString(new AgentEvent("other", null, null, null));
+        };
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/chat/stream", exchange -> {
+            try (exchange) {
+                byte[] bytes = record.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders("http-failure".equals(fixture) ? 503 : 200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            var client = client(server.getAddress().getPort(), Duration.ofSeconds(2));
+            var visible = new ArrayList<String>();
+            if ("duplicate-done".equals(fixture)) {
+                assertEquals(reply, client.stream(INPUT, visible::add));
+                assertEquals(List.of(reply.text()), visible);
+            } else {
+                var error = assertThrows(ApiException.class, () -> client.stream(INPUT, visible::add));
+                String expected = switch (fixture) {
+                    case "upstream-timeout" -> "agent_timeout";
+                    case "provider-failure" -> "agent_failed";
+                    default -> "agent_invalid_response";
+                };
+                assertEquals(expected, error.code);
+                assertTrue(visible.isEmpty());
+            }
+        } finally { server.stop(0); }
     }
 
     private static AgentClient client(int port, Duration timeout) {

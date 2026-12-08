@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { resetCsrf, streamTurn } from '../src/api'
+import { api, resetCsrf, streamTurn } from '../src/api'
 
 afterEach(() => { vi.unstubAllGlobals(); resetCsrf() })
 
@@ -36,4 +36,18 @@ test.each([
   ['completion for a different turn', accepted + delta + done.replace('fixture', 'other')],
 ])('rejects %s', async (_description, wire) => {
   await expect(receive(wire)).rejects.toMatchObject({code: 'stream_failed'})
+})
+
+test.each([
+  ['7', 7, undefined],
+  ['Tue, 01 Jan 2030 00:00:05 GMT', 5, undefined],
+  ['unavailable', 0, 'already-recorded'],
+])('preserves the server retry contract for %s', async (header, seconds, turnId) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2030, 0, 1))
+  try {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(
+      { code: 'agent_busy', turnId }, { status: 503, headers: { 'Retry-After': String(header) } },
+    )))
+    await expect(api('/synthetic')).rejects.toMatchObject({ code: 'agent_busy', retryAfter: seconds, turnId })
+  } finally { clock.mockRestore() }
 })

@@ -18,3 +18,5 @@
 |PUT、DELETE /api/memories/{id}|更新 text 和 enabled／删除|对象／204|
 
 相同 ID 与相同正文重复发送返回 409 duplicate_turn；内容冲突返回 message_id_conflict。不同用户尝试访问有效资源收到 404。SSE 中的 accepted 含轮次 ID；最终成功由 done 表示。Agent 内部使用服务令牌，preview 返回 JSON，stream 返回 NDJSON。
+
+V1.1 聊天执行池饱和时，受理前返回 HTTP 503，JSON 的 code 为 `agent_busy`，响应头为 `Retry-After: 2`。前端保留草稿，冷却后手动重试同一内容时复用原 clientMessageId。已受理的流通过轮次和持久化历史核对结果。

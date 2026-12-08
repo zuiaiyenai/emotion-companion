@@ -39,7 +39,9 @@ class ApiErrors {
         if (exception.turnId != null) {
             body.put("turnId", exception.turnId);
         }
-        return ResponseEntity.status(exception.status).body(body);
+        var response = ResponseEntity.status(exception.status);
+        if ("agent_busy".equals(exception.code)) response.header("Retry-After", "2");
+        return response.body(body);
     }
 
     @ExceptionHandler(org.springframework.dao.DataAccessResourceFailureException.class)

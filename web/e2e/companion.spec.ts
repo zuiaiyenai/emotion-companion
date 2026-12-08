@@ -24,7 +24,27 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await page.getByLabel('用户名').fill(username)
   await page.getByLabel('密码').fill(password)
   await page.getByRole('button',{name:'注册并登录'}).click()
-  await expect(await sendAndRead(page, '午后下楼看见一只晒太阳的小猫')).toContainText('我在听')
+  const draft = '午后下楼看见一只晒太阳的小猫'
+  let rejectedId = ''
+  // The backend's real saturation response is covered by the HTTP integration
+  // test and load run. Here the browser receives that contract deterministically.
+  await page.route('**/turns', async route => {
+    rejectedId = route.request().postDataJSON().clientMessageId
+    await route.fulfill({ status: 503, contentType: 'application/json',
+      headers: { 'Retry-After': '2' }, body: JSON.stringify({ code: 'agent_busy' }) })
+  }, { times: 1 })
+  await page.getByLabel('输入消息').fill(draft)
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('本条消息尚未受理')
+  await expect(page.getByLabel('输入消息')).toHaveValue(draft)
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
+  await screenshot('service-busy')
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
+  const retry = page.waitForRequest(r => r.url().endsWith('/turns') && r.method() === 'POST')
+  await expect(await sendAndRead(page, draft)).toContainText('我在听')
+  expect((await retry).postDataJSON().clientMessageId).toBe(rejectedId)
+  await page.reload()
+  await expect(page.locator('article.message.user')).toHaveCount(1)
   await screenshot('casual')
   await page.getByRole('textbox',{name:'输入消息'}).fill('明天答辩，我很紧张。')
   await page.getByRole('button',{name:'发送',exact:true}).click()
@@ -122,17 +142,18 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await committed
   try {
     await page.getByRole('button', { name: '退出' }).click()
-    await page.getByLabel('用户名').fill(username)
-    await page.getByLabel('密码').fill(password)
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await page.getByRole('button', { name: '没有账号，注册' }).click()
+    await page.getByLabel('用户名').fill('other_' + randomUUID().slice(0, 8))
+    await page.getByLabel('密码').fill(randomUUID())
+    await page.getByRole('button', { name: '注册并登录' }).click()
     await page.getByRole('button', { name: '我的记忆' }).click()
-    await expect(page.getByLabel('编辑记忆')).toHaveCount(1)
+    await expect(page.getByLabel('编辑记忆')).toHaveCount(0)
     await page.getByLabel('添加一条记忆').fill('新会话草稿')
   } finally {
     release()
   }
   await page.waitForLoadState('networkidle')
-  await expect(page.getByLabel('编辑记忆')).toHaveCount(1)
+  await expect(page.getByLabel('编辑记忆')).toHaveCount(0)
   await expect(page.getByLabel('添加一条记忆')).toHaveValue('新会话草稿')
   await page.getByRole('button',{name:'退出'}).click()
   await expect(page.getByRole('heading',{name:'登录'})).toBeVisible()
