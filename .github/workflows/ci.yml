@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       COMPOSE_PROJECT_NAME: companion_ci_${{ github.run_id }}_${{ github.run_attempt }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -90,6 +90,14 @@ jobs:
         run: |
           python scripts/ci_faults.py
           bash scripts/ci-recovery.sh
+      - name: Cold start packaged stack on a separate frontend port
+        env:
+          WEB_PORT: 5191
+        run: |
+          docker compose -f compose.yaml -f compose.app.yaml up -d --build --wait --wait-timeout 180
+          curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:5191/api/auth/csrf -o /dev/null
+          curl -fsS http://127.0.0.1:5191 | grep -q '伴语'
+          python scripts/smoke.py --base http://127.0.0.1:5191
       - name: Archive synthetic benchmark and browser screenshots
         if: always()
         uses: actions/upload-artifact@v4
