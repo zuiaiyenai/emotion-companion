@@ -25,12 +25,15 @@ jobs:
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           CASE_COUNT: ${{ inputs.count }}
+          TRANSPORT: ${{ inputs.transport }}
         run: |
           python - <<'PY'
           import json, os, sys
           from urllib.error import HTTPError
           from urllib.request import Request, urlopen
           count = int(os.environ["CASE_COUNT"])
+          if os.getenv("TRANSPORT") == "true" and count != 0:
+              sys.exit("Choose count=0 for transport, or transport=false for the quality suite")
           if not 0 <= count <= 62:
               sys.exit("Invalid scenario budget")
           key = os.getenv("DASHSCOPE_API_KEY")
