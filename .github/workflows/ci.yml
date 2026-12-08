@@ -1,5 +1,9 @@
 name: Development checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [feat/emotion-companion-v1]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -34,7 +38,12 @@ jobs:
             echo "$key=$value" >> "$GITHUB_ENV"
           done
       - name: Java tests and package
-        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml clean verify
+        run: |
+          if curl -fsS --max-time 10 https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-parent/4.1.0/spring-boot-starter-parent-4.1.0.pom -o /dev/null; then
+            mvn -B -ntp -f backend/pom.xml clean verify
+          else
+            mvn -B -ntp -s infra/maven-central-mirror.xml -f backend/pom.xml clean verify
+          fi
       - name: Agent tests
         working-directory: agent
         run: |
@@ -55,6 +64,7 @@ jobs:
         run: |
           docker compose up -d --wait --wait-timeout 90
           python -m uvicorn companion_agent.main:app --app-dir agent --port 8010 > "$RUNNER_TEMP/agent.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/companion-agent.pid"
           java -jar backend/target/companion-backend-*.jar > "$RUNNER_TEMP/backend.log" 2>&1 &
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:8010/health -o /dev/null
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:8080/api/auth/csrf -o /dev/null
@@ -77,7 +87,9 @@ jobs:
           curl -fsS --retry 35 --retry-all-errors --retry-delay 2 http://127.0.0.1:8081/health -o /dev/null
           python ../scripts/smoke.py --rag --base http://127.0.0.1:8081
       - name: Isolated backup and dependency recovery
-        run: bash scripts/ci-recovery.sh
+        run: |
+          python scripts/ci_faults.py
+          bash scripts/ci-recovery.sh
       - name: Archive synthetic benchmark and browser screenshots
         if: always()
         uses: actions/upload-artifact@v4
