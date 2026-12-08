@@ -1,7 +1,7 @@
 name: Development checks
 on:
   push:
-    branches: [feat/emotion-companion-v1]
+    branches: [feat/emotion-companion-v1, main]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -107,6 +107,22 @@ jobs:
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:5191/api/auth/csrf -o /dev/null
           curl -fsS http://127.0.0.1:5191 | grep -q '伴语'
           python scripts/smoke.py --base http://127.0.0.1:5191
+      - name: Verify migration and application credentials can be separated
+        env:
+          WEB_PORT: 5191
+          COMPANION_RUNTIME_USER: companion_ci_runtime
+          COMPANION_FLYWAY_ENABLED: 'false'
+        run: |
+          export COMPANION_RUNTIME_PASSWORD=$(openssl rand -hex 32)
+          echo "::add-mask::$COMPANION_RUNTIME_PASSWORD"
+          stack=(docker compose -f compose.yaml -f compose.app.yaml)
+          "${stack[@]}" exec -T -e COMPANION_RUNTIME_PASSWORD postgres psql -X -U companion -d emotion_companion -v runtime_user="$COMPANION_RUNTIME_USER" < infra/provision-runtime.sql
+          "${stack[@]}" up -d --no-deps backend
+          "${stack[@]}" restart web
+          curl -fsS --retry 40 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:5191/api/auth/csrf -o /dev/null
+          python scripts/smoke.py --base http://127.0.0.1:5191
+          result=$(docker compose exec -T postgres psql -XAt -U companion -d emotion_companion -c "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT has_table_privilege(rolname, 'knowledge.card', 'UPDATE') AND EXISTS (SELECT 1 FROM pg_stat_activity WHERE usename = 'companion_ci_runtime') FROM pg_roles WHERE rolname='companion_ci_runtime'")
+          test "$result" = t
       - name: Archive synthetic benchmark and browser screenshots
         if: always()
         uses: actions/upload-artifact@v4
