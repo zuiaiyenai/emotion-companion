@@ -88,6 +88,8 @@ class AgentClient {
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", accept)
+                .header("X-Trace-Id", java.util.Objects.requireNonNullElseGet(org.slf4j.MDC.get("traceId"),
+                        () -> java.util.UUID.randomUUID().toString()))
                 .header("Authorization", "Bearer " + token)
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(input)))
                 .build();

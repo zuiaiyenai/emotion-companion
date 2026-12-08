@@ -30,9 +30,12 @@ class ChatStreaming {
 
     SseEmitter start(Domain.BeginTurn turn) {
         SseEmitter emitter = new SseEmitter(60_000L);
+        String traceId = org.slf4j.MDC.get("traceId");
         FutureTask<Void> worker = new FutureTask<>(() -> {
-            send(turn, emitter);
-            return null;
+            try (var ignored = org.slf4j.MDC.putCloseable("traceId", traceId)) {
+                send(turn, emitter);
+                return null;
+            }
         });
         emitter.onTimeout(() -> {
             if (worker.cancel(true)) {

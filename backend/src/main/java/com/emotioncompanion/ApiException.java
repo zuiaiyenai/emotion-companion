@@ -36,6 +36,11 @@ class ApiErrors {
         return ResponseEntity.status(exception.status).body(body);
     }
 
+    @ExceptionHandler(org.springframework.dao.DataAccessResourceFailureException.class)
+    ResponseEntity<Map<String, String>> unavailable() {
+        return ResponseEntity.status(503).body(Map.of("code", "storage_unavailable"));
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ResponseEntity<Map<String, String>> invalid() {
         return ResponseEntity.badRequest().body(Map.of("code", "invalid_request"));

@@ -14,6 +14,9 @@ spring:
     name: emotion-companion
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:55432/emotion_companion}
+    hikari:
+      connection-timeout: 4000
+      validation-timeout: 1500
     username: ${POSTGRES_USER:companion}
     password: ${POSTGRES_PASSWORD}
   data:
@@ -26,6 +29,19 @@ spring:
   session:
     redis:
       namespace: companion:sessions
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,redis
 
 mybatis-plus:
   mapper-locations: classpath:/mapper/*.xml

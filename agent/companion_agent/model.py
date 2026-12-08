@@ -1,4 +1,6 @@
 import json
+import logging
+import time
 import os
 import re
 from collections.abc import AsyncIterator
@@ -110,6 +112,10 @@ class QwenModel:
             cls = HumanMessage if message.role == "user" else AIMessage
             messages.append(cls(content=message.text))
         messages.append(HumanMessage(content=request.text))
-        async for chunk in self.chat.astream(messages):
+        start = time.monotonic()
+        async for chunk in self.chat.astream(messages, stream_options={"include_usage": True}):
+            if chunk.usage_metadata:
+                logging.getLogger(__name__).info("model_usage total_tokens=%d ms=%d",
+                                                 chunk.usage_metadata["total_tokens"], (time.monotonic()-start)*1000)
             if chunk.text:
                 yield chunk.text
