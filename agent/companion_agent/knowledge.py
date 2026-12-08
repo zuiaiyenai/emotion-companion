@@ -2,12 +2,17 @@ import asyncio
 import os
 from dataclasses import dataclass
 from functools import cached_property
+from pathlib import Path
 from typing import Protocol
 import psycopg
 from psycopg.rows import dict_row
 
 MODEL_NAME = "BAAI/bge-small-zh-v1.5"
 
+
+
+def model_directory() -> Path:
+    return Path(os.getenv("EMBEDDING_CACHE", ".cache/embeddings")) / "bge-small-zh-v1.5"
 
 
 @dataclass(frozen=True)
@@ -35,7 +40,8 @@ class PgVectorRetriever:
         return TextEmbedding(
             model_name=MODEL_NAME,
             cache_dir=os.getenv("EMBEDDING_CACHE", ".cache/embeddings"),
-            specific_model_path=os.getenv("EMBEDDING_MODEL_PATH"),
+            specific_model_path=os.getenv("EMBEDDING_MODEL_PATH") or str(model_directory()),
+            threads=2,
         )
 
     async def search(self, query: str) -> list[Card]:
