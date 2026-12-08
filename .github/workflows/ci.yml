@@ -5,6 +5,8 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+    env:
+      COMPOSE_PROJECT_NAME: companion_ci_${{ github.run_id }}_${{ github.run_attempt }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
@@ -61,6 +63,7 @@ jobs:
           npm --prefix web run dev > "$RUNNER_TEMP/web.log" 2>&1 &
           curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173 -o /dev/null
           npm --prefix web run e2e
+          python scripts/performance.py
       - name: Native pgvector retrieval benchmark
         working-directory: agent
         run: |
@@ -73,6 +76,8 @@ jobs:
           BACKEND_PORT=8081 AGENT_URL=http://127.0.0.1:8011 java -jar ../backend/target/companion-backend-*.jar > "$RUNNER_TEMP/rag-backend.log" 2>&1 &
           curl -fsS --retry 35 --retry-all-errors --retry-delay 2 http://127.0.0.1:8081/health -o /dev/null
           python ../scripts/smoke.py --rag --base http://127.0.0.1:8081
+      - name: Isolated backup and dependency recovery
+        run: bash scripts/ci-recovery.sh
       - name: Archive synthetic benchmark and browser screenshots
         if: always()
         uses: actions/upload-artifact@v4
@@ -80,6 +85,7 @@ jobs:
           name: acceptance-evidence
           include-hidden-files: true
           path: |
+            .artifacts/performance.json
             .artifacts/rag.json
             .artifacts/quality.json
             .artifacts/browser/**/*.png
