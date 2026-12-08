@@ -52,4 +52,67 @@ class ChatStreamingTest {
         assertEquals(List.of("accepted", "delta", "error"), events);
         verify(store).fail(turn.id());
     }
+
+    @Test
+    void acceptedCapacityIsRequiredBeforeAnyBusinessWrite() {
+        var pool = mock(ThreadPoolExecutor.class);
+        doThrow(new java.util.concurrent.RejectedExecutionException()).when(pool).execute(any());
+        var service = new ChatStreaming(store, agent, pool, new SimpleMeterRegistry());
+        var error = assertThrows(ApiException.class,
+                () -> service.start("c", "owner", new Send("hello", "synthetic-client-id")));
+        assertEquals(503, error.status);
+        assertNull(error.turnId);
+        var response = new ApiErrors(new SimpleMeterRegistry()).error(error);
+        assertEquals("2", response.getHeaders().getFirst("Retry-After"));
+        assertEquals("agent_busy", response.getBody().get("code"));
+        verifyNoInteractions(store, agent);
+    }
+
+    @Test
+    void expiredOrAlreadyCompletedTurnCannotEmitAnotherDone() throws Exception {
+        stubAgent();
+        when(store.complete(turn.id(), reply)).thenReturn(false);
+        streaming.send(turn, emitter);
+        assertEquals(List.of("accepted", "delta", "error"), events);
+        verify(store).fail(turn.id());
+    }
+
+    @Test
+    void disconnectedClientCannotCommitAnIncompleteTurn() throws Exception {
+        var broken = mock(SseEmitter.class);
+        doNothing().doThrow(new java.io.IOException("closed")).when(broken).send(any(SseEmitter.SseEventBuilder.class));
+        stubAgent();
+        streaming.send(turn, broken);
+        verify(store).fail(turn.id());
+        verify(store, never()).complete(any(), any());
+    }
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void servletTimeoutCancelsQueuedWorkButPreservesAnAlreadyCommittedTurn(boolean queued) throws Exception {
+        var pool = mock(ThreadPoolExecutor.class);
+        var service = new ChatStreaming(store, agent, pool, new SimpleMeterRegistry());
+        var request = new Send("合成消息", "synthetic-client-id");
+        when(store.begin("c", "owner", request)).thenReturn(turn);
+        when(store.complete(turn.id(), reply)).thenReturn(true);
+        stubAgent();
+        try (var construction = mockConstruction(SseEmitter.class)) {
+            var result = service.start("c", "owner", request);
+            assertSame(construction.constructed().get(0), result);
+            var task = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+            verify(pool).execute(task.capture());
+            var timeout = org.mockito.ArgumentCaptor.forClass(Runnable.class);
+            verify(result).onTimeout(timeout.capture());
+            if (!queued) task.getValue().run();
+            timeout.getValue().run();
+            if (queued) {
+                task.getValue().run();
+                verify(store).fail(turn.id());
+                verify(store, never()).complete(any(), any());
+                verifyNoInteractions(agent);
+            } else {
+                verify(store).complete(turn.id(), reply);
+                verify(store, never()).fail(any());
+            }
+        }
+    }
 }

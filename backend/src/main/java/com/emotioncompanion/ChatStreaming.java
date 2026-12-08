@@ -5,6 +5,7 @@ import java.net.http.HttpTimeoutException;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -30,31 +31,41 @@ class ChatStreaming {
         this.executor = executor;
     }
 
-    SseEmitter start(Domain.BeginTurn turn) {
-        SseEmitter emitter = new SseEmitter(60_000L);
+    SseEmitter start(String conversation, String owner, Domain.Send message) {
+        var emitter = new SseEmitter(60_000L);
+        var committed = new CompletableFuture<Domain.BeginTurn>();
         String traceId = org.slf4j.MDC.get("traceId");
-        FutureTask<Void> worker = new FutureTask<>(() -> {
+        var worker = new FutureTask<Void>(() -> {
+            Domain.BeginTurn turn = committed.get();
             try (var ignored = org.slf4j.MDC.putCloseable("traceId", traceId)) {
                 send(turn, emitter);
                 return null;
             }
         });
-        emitter.onTimeout(() -> {
-            if (worker.cancel(true)) {
-                markFailed(turn.id());
-            }
-        });
-        emitter.onError(error -> {
-            if (worker.cancel(true)) {
-                markFailed(turn.id());
-            }
-        });
         try {
             executor.execute(worker);
-        } catch (RejectedExecutionException error) {
-            markFailed(turn.id());
-            throw new ApiException(503, "agent_busy", turn.id());
+        } catch (RejectedExecutionException busy) {
+            throw new ApiException(503, "agent_busy");
         }
+        // Only the request thread opens the short acceptance transaction. The worker
+        // cannot call the model until that transaction has returned successfully.
+        Domain.BeginTurn turn;
+        try {
+            turn = store.begin(conversation, owner, message);
+        } catch (RuntimeException | Error failed) {
+            worker.cancel(true);
+            executor.remove(worker);
+            throw failed;
+        }
+        Runnable cancel = () -> {
+            if (worker.cancel(true)) {
+                executor.remove(worker);
+                markFailed(turn.id());
+            }
+        };
+        emitter.onTimeout(cancel);
+        emitter.onError(error -> cancel.run());
+        committed.complete(turn);
         return emitter;
     }
 
