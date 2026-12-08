@@ -27,8 +27,9 @@ spring:
       connect-timeout: 2s
       timeout: 2s
   session:
-    redis:
-      namespace: companion:sessions
+    data:
+      redis:
+        namespace: companion:sessions
 
 management:
   endpoints:
