@@ -88,6 +88,9 @@ jobs:
           python ../scripts/smoke.py --rag --base http://127.0.0.1:8081
       - name: Isolated backup and dependency recovery
         run: |
+          # Earlier smoke, browser and performance scenarios create eight synthetic users.
+          ttl=$(docker compose exec -T redis redis-cli TTL companion:rate:register:127.0.0.1)
+          if (( ttl >= 0 )); then sleep "$((ttl + 1))"; fi
           python scripts/ci_faults.py
           bash scripts/ci-recovery.sh
       - name: Cold start packaged stack on a separate frontend port
