@@ -15,11 +15,13 @@ spring:
   datasource:
     url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:55432/emotion_companion}
     username: ${POSTGRES_USER:companion}
-    password: ${POSTGRES_PASSWORD:companion_local}
+    password: ${POSTGRES_PASSWORD}
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:56379}
+      password: ${REDIS_PASSWORD}
+      connect-timeout: 2s
       timeout: 2s
   session:
     redis:
@@ -34,5 +36,5 @@ mybatis-plus:
 companion:
   agent:
     url: ${AGENT_URL:http://127.0.0.1:8010}
-    token: ${AGENT_TOKEN:companion-local-agent}
+    token: ${AGENT_TOKEN}
     preview-timeout: ${AGENT_PREVIEW_TIMEOUT:12s}

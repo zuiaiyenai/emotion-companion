@@ -4,8 +4,8 @@ services:
     environment:
       POSTGRES_DB: emotion_companion
       POSTGRES_USER: companion
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-companion_local}
-      KNOWLEDGE_PASSWORD: ${KNOWLEDGE_PASSWORD:-knowledge_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      KNOWLEDGE_PASSWORD: ${KNOWLEDGE_PASSWORD:?Set KNOWLEDGE_PASSWORD}
     ports:
       - "127.0.0.1:${POSTGRES_PORT:-55432}:5432"
     volumes:
@@ -19,6 +19,9 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    command: ["sh", "-ec", 'exec redis-server --requirepass "$$REDISCLI_AUTH"']
     ports:
       - "127.0.0.1:${REDIS_PORT:-56379}:6379"
     volumes:

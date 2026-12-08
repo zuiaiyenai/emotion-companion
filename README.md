@@ -8,7 +8,7 @@
 
 在仓库根目录运行以下 PowerShell 命令。需要 Docker Compose、JDK 21、Maven、Python 3.12 和 Node.js 18.20 或更新版本。建议使用受支持的 Node.js LTS。
 
-1. 启动本项目的数据服务。PostgreSQL 和 Redis 分别绑定本机的 55432 和 56379。Java 第一次启动会执行 Flyway 迁移。
+1. 从项目根目录在每个开发终端先运行 `. ./scripts/setup.ps1`。首次运行会在忽略文件 `.env` 中生成独立随机凭据；已有旧测试库须使用匹配的旧账户或单独迁移。启动本项目的数据服务。PostgreSQL 和 Redis 分别绑定本机的 55432 和 56379。Java 第一次启动会执行 Flyway 迁移。
 
        docker compose up -d --wait
        mvn -f backend/pom.xml spring-boot:run
@@ -34,7 +34,7 @@ Java 运行并完成迁移后，在仓库根目录另开终端。以下连接信
 
     ./.venv/Scripts/python.exe -m pip install -r agent/requirements-rag.txt
     Set-Location agent
-    $env:KNOWLEDGE_WRITE_DSN = 'postgresql://companion:companion_local@127.0.0.1:55432/emotion_companion'
+    $env:KNOWLEDGE_WRITE_DSN = "postgresql://companion:$($env:POSTGRES_PASSWORD)@127.0.0.1:55432/emotion_companion"
     ../.venv/Scripts/python.exe -m companion_agent.seed_knowledge
     Remove-Item Env:KNOWLEDGE_WRITE_DSN
     ../.venv/Scripts/python.exe -m companion_agent.seed_knowledge --evaluate
@@ -43,7 +43,7 @@ Java 运行并完成迁移后，在仓库根目录另开终端。以下连接信
 
 启动新的 Agent 之前，先在旧 Agent 终端停止原进程。导入会下载 bge-small-zh-v1.5 的本地推理文件，也可以将 EMBEDDING_MODEL_PATH 指向已有的同款 FastEmbed ONNX 模型目录。内部 Agent 在运行时使用只读知识库账号，写入账号只供导入命令使用。知识卡所在文件逐条记录了来源与许可。
 
-启用百炼时，在启动 Agent 的同一个终端将 AGENT_PROVIDER 设置为 qwen，并通过本机环境注入 DASHSCOPE_API_KEY。可用 QWEN_MODEL 选择模型，默认 qwen-plus。Java 和 Agent 使用同一个 AGENT_TOKEN，默认值仅用于本机演示。宿主端口和本机默认连接值见 compose.yaml 与 backend/src/main/resources/application.yml。
+启用百炼时，在启动 Agent 的同一个终端将 AGENT_PROVIDER 设置为 qwen，并通过本机环境注入 DASHSCOPE_API_KEY。可用 QWEN_MODEL 选择模型，默认 qwen-plus。Java 和 Agent 使用同一个 AGENT_TOKEN，由 setup.ps1 生成。宿主端口和本机默认连接值见 compose.yaml 与 backend/src/main/resources/application.yml。
 
 ## 验证
 
@@ -58,6 +58,8 @@ Java 运行并完成迁移后，在仓库根目录另开终端。以下连接信
 
     python scripts/smoke.py
     python scripts/smoke.py --rag
+
+改编知识卡的署名和再分发条款见 [知识来源说明](agent/knowledge/NOTICE.md)。
 
 ## 参考
 

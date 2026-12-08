@@ -7,7 +7,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 MODEL_NAME = "BAAI/bge-small-zh-v1.5"
-DEFAULT_READ_DSN = "postgresql://companion_retriever:knowledge_local@127.0.0.1:55432/emotion_companion"
+
 
 
 @dataclass(frozen=True)
@@ -25,7 +25,7 @@ class Retriever(Protocol):
 
 class PgVectorRetriever:
     def __init__(self) -> None:
-        self.dsn = os.getenv("KNOWLEDGE_READ_DSN", DEFAULT_READ_DSN)
+        self.dsn = os.environ["KNOWLEDGE_READ_DSN"]
         self.minimum = float(os.getenv("KNOWLEDGE_MIN_SIMILARITY", "0.55"))
         self.embedding_lock = asyncio.Lock()
 

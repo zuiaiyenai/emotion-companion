@@ -17,7 +17,9 @@ logger = logging.getLogger(__name__)
 
 def create_app(workflow: Workflow | None = None) -> FastAPI:
     app = FastAPI(title="Emotion Companion Agent", docs_url=None, redoc_url=None, openapi_url=None)
-    token = os.getenv("AGENT_TOKEN", "companion-local-agent")
+    token = os.environ["AGENT_TOKEN"]
+    if not token.strip():
+        raise ValueError("AGENT_TOKEN must be set")
     if workflow is None:
         provider = os.getenv("AGENT_PROVIDER", "mock")
         if provider not in {"mock", "qwen"}:
