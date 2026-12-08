@@ -13,7 +13,7 @@ def events(model):
     return asyncio.run(collect())
 
 
-@pytest.mark.parametrize("answer", ["试试这个 [S99]", "参见 https://example.invalid", ""])
+@pytest.mark.parametrize("answer", ["试试这个 [S99]", "参见 https://example.invalid", "www.example.invalid", ""])
 def test_unvalidated_output_never_reaches_transport(answer):
     class BadReply(MockModel):
         async def generate(self, *args):

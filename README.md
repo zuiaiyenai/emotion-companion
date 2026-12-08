@@ -4,6 +4,10 @@
 
 首版用于个人开发和演示。默认使用模拟模型。启用百炼后，生成所需的当前消息、近期对话和已启用的记忆会发给模型服务。
 
+## V1 工程验收
+
+按 [实施进度](docs/IMPLEMENTATION_PROGRESS.md) 和 [验收矩阵](docs/ACCEPTANCE_MATRIX.md) 核对版本。架构、数据和接口见 [系统架构](docs/ARCHITECTURE.md)、[数据库](docs/DATABASE_DESIGN.md)、[HTTP 契约](docs/API_DESIGN.md)。检索质量见 [原生 pgvector 实测](docs/RAG_EVALUATION_REPORT.md)。运行方式见 [部署说明](docs/DEPLOYMENT.md)。求职演示见 [五分钟演示](docs/DEMO_SCRIPT.md) 和 [面试题](docs/JAVA_AI_INTERVIEW_GUIDE.md)。
+
 ## 本地启动
 
 在仓库根目录运行以下 PowerShell 命令。需要 Docker Compose、JDK 21、Maven、Python 3.12 和 Node.js 22.13 或更新的 LTS 版本。建议使用受支持的 Node.js LTS。

@@ -92,7 +92,7 @@ class Workflow:
             # Validate the complete answer before exposing any model output.
         text = "".join(parts).strip()
         used = dict.fromkeys(CITATION.findall(text))
-        if not text or any(ref not in cards for ref in used) or re.search(r"(?:https?://|www\\.)", text, re.I):
+        if not text or any(ref not in cards for ref in used) or re.search(r"(?:https?://|www\.)", text, re.I):
             text = "我们可以先聊聊眼下最需要支持的那件事。你希望先从哪里开始？"
             used = {}
         writer({"type": "delta", "text": text})

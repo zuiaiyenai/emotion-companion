@@ -119,6 +119,8 @@ const descriptions: Record<string, string> = {
   invalid_request: '请检查输入格式和长度。',
   forbidden: '会话验证已失效，请重试。',
   not_found: '这项内容已删除或无法访问。',
+  message_id_conflict: '此消息编号已用于另一条内容，请重新提交。',
+  memory_limit: '已保存 100 条记忆，请先整理后再添加。',
   duplicate_turn: '这条消息已提交，已刷新会话记录。',
   generation_in_progress: '上一条消息仍在生成。',
   rate_limited: '发送过于频繁，请稍后重试。',
