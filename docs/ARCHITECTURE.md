@@ -55,3 +55,24 @@ stateDiagram-v2
 ```
 
 客户端停止接收只中断当前读取；以服务端持久状态为准。相同客户端 ID 只对应一次逻辑提交。
+
+## 审计确认的边界
+
+~~~mermaid
+sequenceDiagram
+    participant A as FastAPI
+    participant J as Java AgentClient
+    participant S as ChatStore
+    participant U as Vue
+    A->>J: 内部 NDJSON 正文与终止记录
+    J->>J: 比对两份正文、回复模式、引用编号与 URL
+    J-->>U: 已通过结构校验的 delta
+    J->>S: 完成事务，保存助手消息
+    alt 事务提交成功
+        J-->>U: done
+    else 写入失败
+        J-->>U: error
+    end
+~~~
+
+Java 数据连接可分为迁移账号与业务账号，Python 检索连接只读 knowledge schema。数据库行锁承担会话内串行受理，部分唯一索引再次限制活动轮次。线程池并行度为 8，另有 8 个排队位置，饱和时返回 503；客户端可以从历史确认各轮状态。[事务实现](../backend/src/main/java/com/emotioncompanion/ChatStore.java) · [线程池与 SSE](../backend/src/main/java/com/emotioncompanion/ChatStreaming.java)

@@ -6,7 +6,7 @@
 
 ## V1 工程验收
 
-按 [实施进度](docs/IMPLEMENTATION_PROGRESS.md) 和 [验收矩阵](docs/ACCEPTANCE_MATRIX.md) 核对版本。架构、数据和接口见 [系统架构](docs/ARCHITECTURE.md)、[数据库](docs/DATABASE_DESIGN.md)、[HTTP 契约](docs/API_DESIGN.md)。检索质量见 [原生 pgvector 实测](docs/RAG_EVALUATION_REPORT.md)。运行方式见 [部署说明](docs/DEPLOYMENT.md)。求职演示见 [五分钟演示](docs/DEMO_SCRIPT.md) 和 [面试题](docs/JAVA_AI_INTERVIEW_GUIDE.md)。
+最新测试、缺陷和未完成的审核见 [独立验收报告](docs/FINAL_ACCEPTANCE_REPORT.md)。早期里程碑见 [实施进度](docs/IMPLEMENTATION_PROGRESS.md)。架构、数据和接口见 [系统架构](docs/ARCHITECTURE.md)、[数据库](docs/DATABASE_DESIGN.md)、[HTTP 契约](docs/API_DESIGN.md)。检索质量见 [原生 pgvector 实测](docs/RAG_EVALUATION_REPORT.md)。运行方式见 [部署说明](docs/DEPLOYMENT.md)。求职演示见 [五分钟演示](docs/DEMO_SCRIPT.md) 和 [面试题](docs/JAVA_AI_INTERVIEW_GUIDE.md)。
 
 ## 本地启动
 
@@ -30,7 +30,7 @@
        npm ci
        npm run dev
 
-IDEA 打开 backend/pom.xml，运行 CompanionApplication。PyCharm 打开 agent，选择仓库根目录的 .venv，运行模块 uvicorn，工作目录设为 agent。
+分 IDE 开发可使用仓库中的 Companion Backend 和 Companion Agent 共享运行配置，先按[部署说明](docs/DEPLOYMENT.md)选择专属端口。
 
 ## 打开 RAG 和百炼
 
@@ -71,3 +71,11 @@ Java 运行并完成迁移后，在仓库根目录另开终端。以下连接信
 
 - [心语](https://github.com/congde/emotional_chat)提供陪伴产品与知识库流程参考。
 - [Giftia](https://github.com/wenbo-zhang1/giftia)提供 LangGraph 编排参考。
+
+## 12 月独立审计与求职演示
+
+开发机正在演示 **Mock + 真实 BGE/pgvector** 的文字聊天。使用本机配置可打开 http://127.0.0.1:15185 。在新机器使用项目的 IDEA/PyCharm 配置与 Docker 数据服务，请从部署说明的 prepare-ide 步骤开始。百炼的云端验收与本机密钥状态分别记录。[配置与启动](docs/DEPLOYMENT.md) · [最终审计](docs/FINAL_ACCEPTANCE_REPORT.md) · [五分钟演示](docs/DEMO_SCRIPT.md)
+
+![桌面倾诉场景](docs/screenshots/listening.png)
+
+跨会话记忆支持用户确认、修改、停用和删除。求助场景展示本轮实际采用的来源。独立集包含 20 个口语或多轮正例与 32 个域外问题，完整报告保留误召回和压力测试中的拒绝数。[RAG 来源截图](docs/screenshots/rag-source.png) · [测试数据](agent/knowledge/independent_v1.json) · [面试题](docs/JAVA_AI_INTERVIEW_GUIDE.md)
