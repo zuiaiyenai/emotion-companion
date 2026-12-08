@@ -22,7 +22,9 @@ class ChatStreaming {
     private final AgentClient agent;
     private final ThreadPoolExecutor executor;
 
-    ChatStreaming(ChatStore store, AgentClient agent, ThreadPoolExecutor executor) {
+    ChatStreaming(ChatStore store, AgentClient agent, ThreadPoolExecutor executor,
+                  io.micrometer.core.instrument.MeterRegistry metrics) {
+        metrics.gauge("companion.chat.workers.active", executor, ThreadPoolExecutor::getActiveCount);
         this.store = store;
         this.agent = agent;
         this.executor = executor;

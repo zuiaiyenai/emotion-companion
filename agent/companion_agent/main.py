@@ -46,6 +46,10 @@ def create_app(workflow: Workflow | None = None) -> FastAPI:
         if not compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Unauthorized")
 
+    @app.get("/internal/metrics", dependencies=[Depends(authenticate)])
+    async def metrics() -> dict:
+        return {"provider": type(workflow.model).__name__, "counts": dict(workflow.metrics)}
+
     @app.get("/health")
     async def health() -> dict:
         return {"status": "ok"}

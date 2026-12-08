@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import re
+import time
+from collections import Counter
 from collections.abc import AsyncIterator
 from typing import TypedDict
 
@@ -32,6 +34,7 @@ class Workflow:
     def __init__(self, model: Model, retriever: Retriever | None) -> None:
         self.model = model
         self.retriever = retriever
+        self.metrics = Counter()
         graph = StateGraph(ChatState)
         graph.add_node("assess", self.assess)
         graph.add_node("retrieve", self.retrieve)
@@ -44,12 +47,14 @@ class Workflow:
 
     async def assess(self, state: ChatState) -> dict:
         request = state["request"]
+        self.metrics['requests'] += 1
         if explicit_danger(request.text):
             return {"assessment": Classification(intent="listen", emotion="unclear", risk="urgent")}
         try:
             async with asyncio.timeout(8):
                 return {"assessment": await self.model.classify(request)}
         except Exception as error:
+            self.metrics["classify_failures"] += 1
             logger.warning("classification_failed type=%s", type(error).__name__)
             return {"assessment": Classification(intent="listen", emotion="unclear", risk="concern")}
 
@@ -65,16 +70,22 @@ class Workflow:
         previous_user = next((item.text for item in reversed(request.history) if item.role == "user"), None)
         if previous_user and len(query) < 28:
             query = previous_user[:180] + "。" + query
+        start = time.monotonic()
+        self.metrics['searches'] += 1
         try:
             async with asyncio.timeout(6):
                 return {"cards": await self.retriever.search(query)}
         except Exception as error:
             logger.warning("retrieval_unavailable type=%s", type(error).__name__)
             return {"cards": []}
+        finally:
+            self.metrics["retrieval_ms_total"] += round((time.monotonic()-start)*1000)
 
     async def reply(self, state: ChatState) -> dict:
         writer = get_stream_writer()
         assessment = state["assessment"]
+        mode = assessment.intent if assessment.risk == "ordinary" else "support"
+        self.metrics["route_" + mode] += 1
         if assessment.risk != "ordinary":
             text = URGENT_REPLY if assessment.risk == "urgent" else CONCERN_REPLY
             writer({"type": "delta", "text": text})
