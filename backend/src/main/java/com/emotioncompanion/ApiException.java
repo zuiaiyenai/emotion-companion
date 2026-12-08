@@ -1,0 +1,43 @@
+package com.emotioncompanion;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+final class ApiException extends RuntimeException {
+    final int status;
+    final String code;
+    final String turnId;
+
+    ApiException(int status, String code) {
+        this(status, code, null);
+    }
+
+    ApiException(int status, String code, String turnId) {
+        super(code);
+        this.status = status;
+        this.code = code;
+        this.turnId = turnId;
+    }
+}
+
+@RestControllerAdvice
+class ApiErrors {
+    @ExceptionHandler(ApiException.class)
+    ResponseEntity<Map<String, String>> error(ApiException exception) {
+        Map<String, String> body = new LinkedHashMap<>();
+        body.put("code", exception.code);
+        if (exception.turnId != null) {
+            body.put("turnId", exception.turnId);
+        }
+        return ResponseEntity.status(exception.status).body(body);
+    }
+
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    ResponseEntity<Map<String, String>> invalid() {
+        return ResponseEntity.badRequest().body(Map.of("code", "invalid_request"));
+    }
+}

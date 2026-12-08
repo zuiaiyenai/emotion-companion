@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.emotioncompanion.ChatMapper">
+    <select id="conversations" resultType="com.emotioncompanion.Domain$Conversation">
+        SELECT id, title, updated_at FROM conversation WHERE user_id = #{user}
+        ORDER BY updated_at DESC, id LIMIT 100
+    </select>
+    <select id="conversation" resultType="com.emotioncompanion.Domain$Conversation">
+        SELECT id, title, updated_at FROM conversation WHERE id = #{id} AND user_id = #{user}
+    </select>
+    <select id="lockConversation" resultType="com.emotioncompanion.Domain$Conversation">
+        SELECT id, title, updated_at FROM conversation WHERE id = #{id} AND user_id = #{user} FOR UPDATE
+    </select>
+    <insert id="insertConversation">
+        INSERT INTO conversation(id, user_id, title) VALUES (#{id}, #{user}, #{title})
+    </insert>
+    <delete id="deleteConversation">
+        DELETE FROM conversation WHERE id = #{id} AND user_id = #{user}
+    </delete>
+    <update id="touchConversation">
+        UPDATE conversation SET updated_at = now() WHERE id = #{id}
+    </update>
+
+    <select id="messages" resultType="com.emotioncompanion.Domain$Message">
+        SELECT m.id, m.turn_id, m.role, m.text, m.sources_json, t.status, m.created_at
+        FROM conversation c JOIN chat_turn t ON t.conversation_id = c.id
+        JOIN chat_message m ON m.turn_id = t.id
+        WHERE c.id = #{id} AND c.user_id = #{user}
+        ORDER BY t.created_at DESC, t.id DESC, CASE m.role WHEN 'assistant' THEN 0 ELSE 1 END LIMIT 200
+    </select>
+    <select id="context" resultType="com.emotioncompanion.Domain$ContextMessage">
+        SELECT m.role, m.text FROM conversation c JOIN chat_turn t ON t.conversation_id = c.id
+        JOIN chat_message m ON m.turn_id = t.id
+        WHERE c.id = #{id} AND c.user_id = #{user} AND t.status = 'completed'
+        ORDER BY t.created_at DESC, t.id DESC, CASE m.role WHEN 'assistant' THEN 0 ELSE 1 END LIMIT 12
+    </select>
+    <select id="turn" resultType="com.emotioncompanion.Domain$Turn">
+        SELECT t.id, t.client_message_id, t.status FROM chat_turn t JOIN conversation c ON c.id = t.conversation_id
+        WHERE c.id = #{conversation} AND c.user_id = #{user} AND t.id = #{turn}
+    </select>
+    <select id="byClientId" resultType="com.emotioncompanion.Domain$Turn">
+        SELECT id, client_message_id, status FROM chat_turn WHERE conversation_id = #{id} AND client_message_id = #{client}
+    </select>
+    <select id="generating" resultType="com.emotioncompanion.Domain$Turn">
+        SELECT id, client_message_id, status FROM chat_turn WHERE conversation_id = #{id} AND status = 'generating'
+    </select>
+    <insert id="insertTurn">
+        INSERT INTO chat_turn(id, conversation_id, client_message_id, status, deadline)
+        VALUES (#{turn}, #{id}, #{client}, 'generating', now() + INTERVAL '60 seconds')
+    </insert>
+    <update id="completeTurn">
+        UPDATE chat_turn SET status = 'completed'
+        WHERE id = #{turn} AND status = 'generating' AND deadline &gt; now()
+    </update>
+    <update id="failTurn">
+        UPDATE chat_turn SET status = 'failed' WHERE id = #{turn} AND status = 'generating'
+    </update>
+    <update id="expireTurns">
+        UPDATE chat_turn SET status = 'failed' WHERE status = 'generating' AND deadline &lt;= now()
+    </update>
+    <insert id="insertMessage">
+        INSERT INTO chat_message (id, turn_id, role, text, sources_json)
+        VALUES (#{id}, #{turn}, #{role}, #{text}, #{sources})
+    </insert>
+
+    <select id="memories" resultType="com.emotioncompanion.Domain$Memory">
+        SELECT id, text, enabled, source_message_id, updated_at FROM user_memory
+        WHERE user_id = #{user} ORDER BY updated_at DESC, id LIMIT 200
+    </select>
+    <select id="enabledMemories" resultType="string">
+        SELECT text FROM user_memory WHERE user_id = #{user} AND enabled ORDER BY updated_at DESC, id LIMIT 8
+    </select>
+    <select id="memory" resultType="com.emotioncompanion.Domain$Memory">
+        SELECT id, text, enabled, source_message_id, updated_at FROM user_memory WHERE id = #{id} AND user_id = #{user}
+    </select>
+    <select id="ownsUserMessage" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM chat_message m JOIN chat_turn t ON t.id = m.turn_id
+            JOIN conversation c ON c.id = t.conversation_id
+            WHERE m.id = #{id} AND m.role = 'user' AND c.user_id = #{user}
+        )
+    </select>
+    <insert id="insertMemory">
+        INSERT INTO user_memory(id, user_id, source_message_id, text) VALUES (#{id}, #{user}, #{source,jdbcType=VARCHAR}, #{text})
+    </insert>
+    <update id="updateMemory">
+        UPDATE user_memory SET text = #{text}, enabled = #{enabled}, updated_at = now()
+        WHERE id = #{id} AND user_id = #{user}
+    </update>
+    <delete id="deleteMemory">
+        DELETE FROM user_memory WHERE id = #{id} AND user_id = #{user}
+    </delete>
+</mapper>

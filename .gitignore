@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+.cache/
+target/
+node_modules/
+dist/
+.idea/
+*.iml
+.project-handoff/

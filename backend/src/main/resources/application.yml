@@ -1,0 +1,38 @@
+server:
+  address: ${COMPANION_BIND:127.0.0.1}
+  port: ${BACKEND_PORT:8080}
+  servlet:
+    session:
+      timeout: 12h
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${SESSION_SECURE_COOKIE:false}
+
+spring:
+  application:
+    name: emotion-companion
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://127.0.0.1:55432/emotion_companion}
+    username: ${POSTGRES_USER:companion}
+    password: ${POSTGRES_PASSWORD:companion_local}
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:56379}
+      timeout: 2s
+  session:
+    redis:
+      namespace: companion:sessions
+
+mybatis-plus:
+  mapper-locations: classpath:/mapper/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    arg-name-based-constructor-auto-mapping: true
+
+companion:
+  agent:
+    url: ${AGENT_URL:http://127.0.0.1:8010}
+    token: ${AGENT_TOKEN:companion-local-agent}
+    preview-timeout: ${AGENT_PREVIEW_TIMEOUT:12s}

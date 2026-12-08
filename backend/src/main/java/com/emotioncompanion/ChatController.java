@@ -1,0 +1,93 @@
+package com.emotioncompanion;
+
+import static com.emotioncompanion.Domain.*;
+
+import jakarta.validation.Valid;
+import java.security.Principal;
+import java.util.List;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+@RestController
+class ChatController {
+    private final ChatStore store;
+    private final AgentClient agent;
+    private final ChatStreaming streaming;
+    private final RateLimit limits;
+
+    ChatController(ChatStore store, AgentClient agent, ChatStreaming streaming, RateLimit limits) {
+        this.store = store;
+        this.agent = agent;
+        this.streaming = streaming;
+        this.limits = limits;
+    }
+
+    @GetMapping("/health")
+    Map<String, String> health() {
+        return Map.of("status", "ok");
+    }
+
+    @GetMapping("/api/conversations")
+    List<Conversation> conversations(Principal principal) {
+        return store.conversations(principal.getName());
+    }
+
+    @PostMapping("/api/conversations")
+    @ResponseStatus(HttpStatus.CREATED)
+    Conversation create(Principal principal, @Valid @RequestBody ConversationRequest request) {
+        return store.createConversation(principal.getName(), request.title());
+    }
+
+    @DeleteMapping("/api/conversations/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(Principal principal, @PathVariable String id) {
+        store.deleteConversation(id, principal.getName());
+    }
+
+    @GetMapping("/api/conversations/{id}/messages")
+    List<Message> messages(Principal principal, @PathVariable String id) {
+        return store.messages(id, principal.getName());
+    }
+
+    @PostMapping("/api/conversations/{id}/preview")
+    AgentReply preview(Principal principal, @PathVariable String id, @Valid @RequestBody Prompt prompt) {
+        limits.check("preview:" + principal.getName(), 15);
+        return agent.preview(store.preview(id, principal.getName(), prompt.text()));
+    }
+
+    @GetMapping("/api/conversations/{id}/turns/{turn}")
+    Turn turn(Principal principal, @PathVariable String id, @PathVariable String turn) {
+        return store.turn(id, turn, principal.getName());
+    }
+
+    @PostMapping(value = "/api/conversations/{id}/turns", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    SseEmitter send(Principal principal, @PathVariable String id, @Valid @RequestBody Send message) {
+        limits.check("chat:" + principal.getName(), 15);
+        return streaming.start(store.begin(id, principal.getName(), message));
+    }
+
+    @GetMapping("/api/memories")
+    List<Memory> memories(Principal principal) {
+        return store.memories(principal.getName());
+    }
+
+    @PostMapping("/api/memories")
+    @ResponseStatus(HttpStatus.CREATED)
+    Memory createMemory(Principal principal, @Valid @RequestBody MemoryCreate body) {
+        return store.createMemory(principal.getName(), body);
+    }
+
+    @PutMapping("/api/memories/{id}")
+    Memory changeMemory(Principal principal, @PathVariable String id, @Valid @RequestBody MemoryUpdate body) {
+        return store.updateMemory(id, principal.getName(), body);
+    }
+
+    @DeleteMapping("/api/memories/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void forget(Principal principal, @PathVariable String id) {
+        store.deleteMemory(id, principal.getName());
+    }
+}
