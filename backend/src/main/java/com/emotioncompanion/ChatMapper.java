@@ -12,10 +12,15 @@ interface ChatMapper {
     Conversation conversation(@Param("id") String id, @Param("user") String user);
     Conversation lockConversation(@Param("id") String id, @Param("user") String user);
     int insertConversation(@Param("id") String id, @Param("user") String user, @Param("title") String title);
+    int renameConversation(@Param("id") String id, @Param("user") String user, @Param("title") String title);
+    String userText(@Param("turn") String turn);
+    String lockOwner(@Param("user") String user);
+    int memoryCount(@Param("user") String user);
     int deleteConversation(@Param("id") String id, @Param("user") String user);
     int touchConversation(@Param("id") String id);
 
-    List<Message> messages(@Param("id") String id, @Param("user") String user);
+    List<Message> messages(@Param("id") String id, @Param("user") String user,
+                           @Param("limit") int limit, @Param("offset") int offset);
     List<ContextMessage> context(@Param("id") String id, @Param("user") String user);
     Turn turn(@Param("conversation") String conversation, @Param("turn") String turn, @Param("user") String user);
     Turn byClientId(@Param("id") String id, @Param("client") String client);

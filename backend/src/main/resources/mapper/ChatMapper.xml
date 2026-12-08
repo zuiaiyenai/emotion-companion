@@ -14,6 +14,18 @@
     <insert id="insertConversation">
         INSERT INTO conversation(id, user_id, title) VALUES (#{id}, #{user}, #{title})
     </insert>
+    <update id="renameConversation">
+        UPDATE conversation SET title = #{title}, updated_at = now() WHERE id = #{id} AND user_id = #{user}
+    </update>
+    <select id="userText" resultType="string">
+        SELECT text FROM chat_message WHERE turn_id = #{turn} AND role = 'user'
+    </select>
+    <select id="lockOwner" resultType="string">
+        SELECT id FROM app_user WHERE id = #{user} FOR UPDATE
+    </select>
+    <select id="memoryCount" resultType="int">
+        SELECT count(*) FROM user_memory WHERE user_id = #{user}
+    </select>
     <delete id="deleteConversation">
         DELETE FROM conversation WHERE id = #{id} AND user_id = #{user}
     </delete>
@@ -26,7 +38,7 @@
         FROM conversation c JOIN chat_turn t ON t.conversation_id = c.id
         JOIN chat_message m ON m.turn_id = t.id
         WHERE c.id = #{id} AND c.user_id = #{user}
-        ORDER BY t.created_at DESC, t.id DESC, CASE m.role WHEN 'assistant' THEN 0 ELSE 1 END LIMIT 200
+        ORDER BY t.created_at DESC, t.id DESC, CASE m.role WHEN 'assistant' THEN 0 ELSE 1 END LIMIT #{limit} OFFSET #{offset}
     </select>
     <select id="context" resultType="com.emotioncompanion.Domain$ContextMessage">
         SELECT m.role, m.text FROM conversation c JOIN chat_turn t ON t.conversation_id = c.id
