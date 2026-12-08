@@ -1,0 +1,31 @@
+name: Manual Bailian acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: Maximum synthetic scenarios to run (up to 62)
+        default: '6'
+        required: true
+permissions:
+  contents: read
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r agent/requirements.txt
+      - name: Run explicitly budgeted synthetic cases
+        working-directory: agent
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          CASE_COUNT: ${{ inputs.count }}
+        run: python -m companion_agent.quality --provider qwen --limit "$CASE_COUNT" --output ../.artifacts/real-model.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-model-quality
+          include-hidden-files: true
+          path: .artifacts/real-model.json

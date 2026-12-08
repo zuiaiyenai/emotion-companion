@@ -38,6 +38,7 @@ jobs:
         run: |
           python -m pip install -r requirements-test.txt
           python -m pytest -q
+          python -m companion_agent.quality --provider mock --output ../.artifacts/quality.json
       - name: Vue type check and production build
         working-directory: web
         run: |
@@ -79,4 +80,5 @@ jobs:
           include-hidden-files: true
           path: |
             .artifacts/rag.json
+            .artifacts/quality.json
             .artifacts/browser/**/*.png
