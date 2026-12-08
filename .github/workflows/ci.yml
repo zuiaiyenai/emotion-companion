@@ -91,10 +91,12 @@ jobs:
         run: |
           BACKEND_URL=http://127.0.0.1:8081 npm --prefix web run dev > "$RUNNER_TEMP/web.log" 2>&1 &
           curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173 -o /dev/null
+          # Account registration is rate-limited per address across the preceding smoke runs.
+          ttl=$(docker compose exec -T redis redis-cli TTL companion:rate:register:127.0.0.1)
+          if (( ttl >= 0 )); then sleep "$((ttl + 1))"; fi
           npm --prefix web run e2e
       - name: Isolated backup and dependency recovery
         run: |
-          # Earlier smoke, browser and performance scenarios create eight synthetic users.
           ttl=$(docker compose exec -T redis redis-cli TTL companion:rate:register:127.0.0.1)
           if (( ttl >= 0 )); then sleep "$((ttl + 1))"; fi
           python scripts/ci_faults.py

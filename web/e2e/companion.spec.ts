@@ -137,3 +137,65 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await page.getByRole('button',{name:'退出'}).click()
   await expect(page.getByRole('heading',{name:'登录'})).toBeVisible()
 })
+
+test('switch conversations, load older messages and stop receiving a committed reply', async ({ page }) => {
+  test.setTimeout(150_000)
+  await page.goto('/')
+  await page.getByRole('button', { name: '没有账号，注册' }).click()
+  await page.getByRole('button', { name: '已有账号，返回登录' }).click()
+  await page.getByRole('button', { name: '没有账号，注册' }).click()
+  await page.getByLabel('用户名').fill('history_' + randomUUID().slice(0, 8))
+  await page.getByLabel('密码').fill(randomUUID())
+  await page.getByRole('button', { name: '注册并登录' }).click()
+  const suggestion = page.getByRole('button', { name: '明天有个答辩，我有点紧张。' })
+  await suggestion.click()
+  await expect(page.getByLabel('输入消息')).toHaveValue('明天有个答辩，我有点紧张。')
+
+  // Seed only this synthetic account, through the public API and its normal rate limit.
+  const client = page.request
+  const csrf = await (await client.get('/api/auth/csrf')).json()
+  const headers = { [csrf.headerName]: csrf.token }
+  const created = await client.post('/api/conversations', { headers, data: { title: '分页验收' } })
+  expect(created.status()).toBe(201)
+  const path = '/api/conversations/' + (await created.json()).id
+  for (let i = 0; i < 21; i++) {
+    if (i === 15) await new Promise(resolve => setTimeout(resolve, 61_000))
+    const response = await client.post(path + '/turns', {
+      headers: { ...headers, Accept: 'text/event-stream, application/json' },
+      data: { text: '合成日常 ' + i, clientMessageId: randomUUID() },
+    })
+    expect(response.status()).toBe(200)
+    expect(await response.text()).toContain('event:done')
+  }
+  await page.reload()
+  await expect(page.locator('article.message')).toHaveCount(40)
+  await page.getByRole('button', { name: '查看更早消息' }).click()
+  await expect(page.locator('article.message')).toHaveCount(42)
+  await expect(page.locator('article.message').first()).toContainText('合成日常 0')
+  await page.getByRole('button', { name: '＋ 新对话' }).click()
+  await page.getByRole('button', { name: '分页验收' }).click()
+  await expect(page.getByRole('heading', { name: '分页验收' })).toBeVisible()
+
+  // Pause the delivery after the real API has committed, then use the actual stop button.
+  let release!: () => void
+  let stored!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const committed = new Promise<void>(resolve => { stored = resolve })
+  await page.route('**/turns', async route => {
+    const response = await route.fetch()
+    expect(await response.text()).toContain('event:done')
+    stored()
+    await held
+    await route.fulfill({ response })
+  }, { times: 1 })
+  await page.getByLabel('输入消息').fill('合成停止接收')
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await committed
+  try {
+    await page.getByRole('button', { name: '停止接收回复' }).click()
+    await expect(page.getByRole('alert')).toContainText('已停止接收')
+  } finally { release() }
+  await page.reload()
+  await expect(page.locator('article.message.user').last()).toContainText('合成停止接收')
+  await expect(page.locator('article.message').last()).toHaveClass(/assistant/)
+})

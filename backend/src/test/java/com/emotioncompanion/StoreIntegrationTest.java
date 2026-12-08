@@ -18,7 +18,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
-@SpringBootTest
+@SpringBootTest(properties = {"spring.config.location=classpath:/application.yml", "spring.config.additional-location=", "spring.profiles.active=default"})
 @EnabledIfEnvironmentVariable(named = "COMPANION_IT", matches = "true")
 class StoreIntegrationTest {
     @Autowired ChatStore store;
@@ -40,30 +40,36 @@ class StoreIntegrationTest {
         sql.update("DELETE FROM app_user WHERE id=?", owner);
     }
 
-    @Test
-    void simultaneousRetriesCreateOneTurnAndOneUserMessage() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void concurrentSubmissionsCreateOneTurn(boolean sameClientId) throws Exception {
+        var firstRequest = new Send("第一条消息", UUID.randomUUID().toString());
+        var secondRequest = sameClientId ? firstRequest : new Send("另一条消息", UUID.randomUUID().toString());
         var gate = new CyclicBarrier(2);
-        var send = new Send("同一条消息", UUID.randomUUID().toString());
-        Callable<String> submit = () -> {
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(submitTogether(gate, firstRequest));
+            var second = pool.submit(submitTogether(gate, secondRequest));
+            var expectedConflict = sameClientId ? "duplicate_turn" : "generation_in_progress";
+            assertEquals(java.util.Set.of("accepted", expectedConflict),
+                    java.util.Set.of(first.get(8, TimeUnit.SECONDS), second.get(8, TimeUnit.SECONDS)));
+        }
+        assertEquals(1, store.messages(conversation, owner, 10, 0).size());
+        String winner = sql.queryForObject("SELECT client_message_id FROM chat_turn WHERE conversation_id=?",
+                String.class, conversation);
+        assertEquals("message_id_conflict", assertThrows(ApiException.class,
+                () -> store.begin(conversation, owner, new Send("不同的内容", winner))).code);
+    }
+
+    private Callable<String> submitTogether(CyclicBarrier gate, Send request) {
+        return () -> {
             gate.await(5, TimeUnit.SECONDS);
             try {
-                store.begin(conversation, owner, send);
+                store.begin(conversation, owner, request);
                 return "accepted";
             } catch (ApiException error) {
                 return error.code;
             }
         };
-        try (var pool = Executors.newFixedThreadPool(2)) {
-            var first = pool.submit(submit);
-            var second = pool.submit(submit);
-            assertEquals(java.util.Set.of("accepted", "duplicate_turn"),
-                    java.util.Set.of(first.get(8, TimeUnit.SECONDS), second.get(8, TimeUnit.SECONDS)));
-        }
-        assertEquals(1, store.messages(conversation, owner, 10, 0).size());
-        assertEquals("message_id_conflict", assertThrows(ApiException.class,
-                () -> store.begin(conversation, owner, new Send("不同的内容", send.clientMessageId()))).code);
-        assertEquals("generation_in_progress", assertThrows(ApiException.class,
-                () -> store.begin(conversation, owner, new Send("另一轮", UUID.randomUUID().toString()))).code);
     }
 
     @Test

@@ -17,10 +17,23 @@ async function receive(raw: string) {
   return chunks
 }
 
+const accepted = 'event:accepted\ndata:{"turnId":"fixture"}\n\n'
+const delta = 'event:delta\ndata:{"text":"好"}\n\n'
+const done = 'event:done\ndata:{"turnId":"fixture"}\n\n'
+
 test('decodes UTF-8 code points, JSON newlines and CRLF frames across byte boundaries', async () => {
-  const raw = 'event:delta\r\ndata:' + JSON.stringify({text:'一行\n二行'}) + '\r\n\r\nevent:done\ndata:{}\n\n'
+  const raw = accepted + 'event:delta\r\ndata:' + JSON.stringify({text:'一行\n二行'}) + '\r\n\r\n' + done
   expect(await receive(raw)).toEqual(['一行\n二行'])
 })
 test('reports early EOF before the persisted completion event', async () => {
-  await expect(receive('event:delta\ndata:{"text":"好"}\n\n')).rejects.toMatchObject({code:'agent_disconnected'})
+  await expect(receive(accepted + delta)).rejects.toMatchObject({code:'agent_disconnected'})
+})
+
+
+test.each([
+  ['body before acceptance', delta + done],
+  ['completion without a body', accepted + done],
+  ['completion for a different turn', accepted + delta + done.replace('fixture', 'other')],
+])('rejects %s', async (_description, wire) => {
+  await expect(receive(wire)).rejects.toMatchObject({code: 'stream_failed'})
 })

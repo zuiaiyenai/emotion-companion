@@ -76,6 +76,8 @@ export async function streamTurn(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let turnId: string | undefined
+  let receivedText = false
   try {
     while (true) {
       const chunk = await reader.read()
@@ -90,10 +92,21 @@ export async function streamTurn(
         const event = lines.find(line => line.startsWith('event:'))?.slice(6).trim()
         const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
         if (!data) continue
-        const value: { text?: string; code?: string } = JSON.parse(data)
-        if (event === 'delta') onDelta(value.text ?? '')
-        if (event === 'error') throw new ApiError(502, value.code ?? 'stream_failed')
-        if (event === 'done') return
+        const value: { turnId?: string; text?: string; code?: string } | null = JSON.parse(data)
+        if (!value) throw new ApiError(502, 'stream_failed')
+        if (event === 'accepted') {
+          if (turnId || typeof value.turnId !== 'string' || !value.turnId) throw new ApiError(502, 'stream_failed')
+          turnId = value.turnId
+        } else if (event === 'delta') {
+          if (!turnId || typeof value.text !== 'string') throw new ApiError(502, 'stream_failed')
+          receivedText ||= value.text.length > 0
+          onDelta(value.text)
+        } else if (event === 'error') {
+          throw new ApiError(502, value.code ?? 'stream_failed')
+        } else if (event === 'done') {
+          if (!receivedText || value.turnId !== turnId) throw new ApiError(502, 'stream_failed')
+          return
+        }
       }
     }
     throw new ApiError(502, 'agent_disconnected')
