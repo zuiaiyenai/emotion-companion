@@ -130,6 +130,7 @@ const descriptions: Record<string, string> = {
 }
 
 export function errorText(error: unknown) {
+  if (error instanceof DOMException && error.name === 'AbortError') return '已停止接收，稍后可从历史记录查看本轮状态。'
   return error instanceof ApiError
     ? descriptions[error.code] ?? '这次请求没有完成，请稍后重试。'
     : '连接遇到问题，请稍后重试。'

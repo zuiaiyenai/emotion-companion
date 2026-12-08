@@ -6,7 +6,7 @@
 
 ## 本地启动
 
-在仓库根目录运行以下 PowerShell 命令。需要 Docker Compose、JDK 21、Maven、Python 3.12 和 Node.js 18.20 或更新版本。建议使用受支持的 Node.js LTS。
+在仓库根目录运行以下 PowerShell 命令。需要 Docker Compose、JDK 21、Maven、Python 3.12 和 Node.js 22.13 或更新的 LTS 版本。建议使用受支持的 Node.js LTS。
 
 1. 从项目根目录在每个开发终端先运行 `. ./scripts/setup.ps1`。首次运行会在忽略文件 `.env` 中生成独立随机凭据；已有旧测试库须使用匹配的旧账户或单独迁移。启动本项目的数据服务。PostgreSQL 和 Redis 分别绑定本机的 55432 和 56379。Java 第一次启动会执行 Flyway 迁移。
 
