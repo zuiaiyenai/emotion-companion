@@ -9,9 +9,8 @@ from pathlib import Path
 from .workflow import Workflow, retrieval_query
 from .model import MockModel
 from .schema import ChatInput
-from .seed_knowledge import read_cards
-from .knowledge import PgVectorRetriever
-from .seed_knowledge import ROOT
+from .seed_knowledge import ROOT, read_cards
+from .knowledge import PgVectorRetriever, vector_literal
 
 
 def summarize(rows, threshold):
@@ -44,11 +43,19 @@ async def collect(retriever, filename):
         elapsed = (time.perf_counter() - started) * 1000
         legacy_text = (query[0][:180] + "。" + query[1] if isinstance(query, list) and len(query[1]) < 28
                        else query[1] if isinstance(query, list) else query)
-        legacy = cards if legacy_text == text else (await retriever.candidates(legacy_text))[0]
-        rows.append(dict(legacy_candidates=[[c.id, c.similarity] for c in legacy], query=query, expected=expected, other=other,
+        # Time the original search separately: one query embedding plus SQL, no scope vectors.
+        started_legacy = time.perf_counter()
+        vector = vector_literal(next(iter(retriever.model.query_embed(legacy_text))))
+        legacy = await asyncio.to_thread(retriever.find_cards, vector)
+        legacy_ms = round((time.perf_counter() - started_legacy) * 1000, 2)
+        rows.append(dict(legacy_ms=legacy_ms, legacy_candidates=[[c.id, c.similarity] for c in legacy], query=query, expected=expected, other=other,
                          candidates=[[c.id, c.similarity] for c in cards],
                          ms=round(elapsed, 2)))
     return rows
+
+
+def legacy_metrics(rows):
+    return summarize([{**r, "candidates": r["legacy_candidates"], "ms": r["legacy_ms"]} for r in rows], .45)
 
 
 def metrics(rows, floor, margin):
@@ -63,7 +70,7 @@ def metrics(rows, floor, margin):
 
 async def workflow_evaluation(retriever, rows):
     workflow = Workflow(MockModel(), retriever)
-    registry = {(title, url): (slug, body) for slug, title, body, url, _ in read_cards()}
+    registry = {(title, url): (slug, body) for slug, title, body, url, _ in read_cards(ROOT / "knowledge" / "cards.md")}
     results = []
     for row in rows:
         query = row["query"]
@@ -78,6 +85,7 @@ async def workflow_evaluation(retriever, rows):
             ids = [slug for slug, _ in sources]
             results.append(dict(query=query, expected=row["expected"], mode=reply["mode"],
                                 searched=workflow.metrics["searches"] > before, cited=ids,
+                                answer=reply["text"], sources=reply["sources"],
                                 verbatim=all(body in reply["text"] for _, body in sources)))
     n = len(results)
     citations = [r for r in results if r["cited"]]
@@ -93,18 +101,21 @@ async def run(output):
     started = time.perf_counter()
     await retriever.candidates("今天想聊聊")
     report = dict(threshold=retriever.minimum, scope_margin=retriever.margin,
-                  warmup_ms=round((time.perf_counter()-started)*1000, 2), legacy={})
+                  warmup_ms=round((time.perf_counter()-started)*1000, 2), legacy={}, floor_only={})
     for key, name in (("fixed", "evaluation.json"), ("blind", "blind.json"),
                       ("independent", "independent_v1.json"), ("v11", "test_v11.json")):
         rows = await collect(retriever, name)
         report[key] = metrics(rows, retriever.minimum, retriever.margin)
-        report["legacy"][key] = summarize([{**r, "candidates": r["legacy_candidates"]} for r in rows], .45)
+        report["floor_only"][key] = metrics(rows, retriever.minimum, None)
+        report["legacy"][key] = legacy_metrics(rows)
         report[key + "_rows"] = rows
         print(key, json.dumps(report[key]))
     report["workflow"] = await workflow_evaluation(retriever, report["v11_rows"])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    return report["fixed"]["hits_at_3"] >= 24
+    held = report["v11"]
+    return (report["fixed"]["hits_at_3"] >= 24 and held["recall_at_3"] >= .95
+            and held["positive_reject_rate"] <= .05 and held["out_of_domain_false_positive_rate"] <= .20)
 
 
 if __name__ == "__main__":

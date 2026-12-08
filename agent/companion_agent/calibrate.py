@@ -4,7 +4,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from .evaluate import collect, metrics
+from .evaluate import collect, legacy_metrics, metrics
 from .knowledge import PgVectorRetriever
 
 
@@ -23,7 +23,8 @@ async def calibrate(output):
     # higher recall. On ties keep the less restrictive absolute cutoff.
     chosen = max(options, key=lambda r: (r["recall_at_3"] >= .95,
                  -r["false_positives"], r["recall_at_3"], -r["positive_reject_rate"], -r["floor"]))
-    report = dict(selected=chosen, baseline=metrics(rows, .45, None), rows=rows, options=options)
+    report = dict(selected=chosen, baseline=legacy_metrics(rows), rows=rows, options=options)
+    output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("V1 baseline", report["baseline"])
     print("V1.1 selected", chosen)
