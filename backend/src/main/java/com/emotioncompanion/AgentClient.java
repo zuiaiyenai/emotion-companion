@@ -104,14 +104,20 @@ class AgentClient {
         }
     }
 
+    private static final java.util.Set<String> KNOWLEDGE_URLS = java.util.Set.of(
+            "https://www.who.int/zh/news-room/questions-and-answers/item/stress",
+            "https://www.who.int/publications/i/item/9789240003927",
+            "https://www.nimh.nih.gov/health/topics/caring-for-your-mental-health");
+
     private static AgentReply checked(AgentReply reply) {
         if (reply == null || reply.text() == null || reply.text().isBlank() || reply.text().length() > 12_000
                 || reply.sources() == null || reply.sources().size() > 3) {
             throw new ApiException(502, "agent_invalid_response");
         }
         for (Source source : reply.sources()) {
-            if (source.url() == null || !source.url().startsWith("https://")
-                    || source.title() == null || source.ref() == null) {
+            if (source == null || source.url() == null || !KNOWLEDGE_URLS.contains(source.url())
+                    || source.title() == null || source.ref() == null || !source.ref().matches("S[1-3]")
+                    || !reply.text().contains("[" + source.ref() + "]")) {
                 throw new ApiException(502, "agent_invalid_response");
             }
         }

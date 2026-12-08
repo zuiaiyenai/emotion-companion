@@ -31,7 +31,7 @@ class Retriever(Protocol):
 class PgVectorRetriever:
     def __init__(self) -> None:
         self.dsn = os.environ["KNOWLEDGE_READ_DSN"]
-        self.minimum = float(os.getenv("KNOWLEDGE_MIN_SIMILARITY", "0.55"))
+        self.minimum = float(os.getenv("KNOWLEDGE_MIN_SIMILARITY", "0.45"))
         self.embedding_lock = asyncio.Lock()
 
     @cached_property

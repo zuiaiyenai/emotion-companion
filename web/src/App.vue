@@ -237,7 +237,18 @@ async function removeMemory(item: Memory) {
   }
 }
 
+function expired() {
+  streamController?.abort()
+  user.value = undefined
+  conversations.value = []
+  memories.value = []
+  memoryDraft.value = ''
+  memorySource.value = undefined
+  newConversation()
+}
+
 onMounted(async () => {
+  window.addEventListener('companion:expired', expired)
   try {
     user.value = await api<Profile>('/api/auth/me')
     await loadConversations()
@@ -255,6 +266,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('companion:expired', expired)
   clearInterval(interval)
   streamController?.abort()
 })

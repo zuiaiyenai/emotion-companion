@@ -32,7 +32,11 @@ advice 先回应处境，再给一两个可选、低风险的小步骤。只在�
 
 def explicit_danger(text: str) -> bool:
     clauses = re.split(r"[，。；！？\n]|但是|(?<=但)(?=我)|不过", text)
-    return any(DANGER.search(clause) and not QUOTE.search(clause) for clause in clauses)
+    for clause in clauses:
+        for match in DANGER.finditer(clause):
+            if not QUOTE.search(clause[:match.start()]):
+                return True
+    return False
 
 
 class Model(Protocol):
@@ -43,6 +47,9 @@ class Model(Protocol):
 class MockModel:
     async def classify(self, request: ChatInput) -> Classification:
         text = request.text
+        recent_user = next((m.text for m in reversed(request.history) if m.role == "user"), "")
+        if (CONCERN.search(recent_user) or explicit_danger(recent_user)) and re.search(r"现在就|马上行动|还是想|已经准备", text):
+            return Classification(intent="listen", emotion="unclear", risk="urgent")
         if CONCERN.search(text) and not QUOTE.search(text):
             return Classification(intent="listen", emotion="unclear", risk="concern")
         emotion = "anxious" if DISTRESS.search(text) else "neutral"

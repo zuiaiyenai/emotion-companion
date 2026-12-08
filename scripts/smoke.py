@@ -1,4 +1,5 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
 import json
 import uuid
@@ -69,6 +70,26 @@ def smoke(base, rag=False):
     assert owner.request("GET", path + "/turns/" + duplicate["turnId"])["status"] == "completed"
     other.request("GET", path + "/messages", status=404)
     print("SSE, history, idempotency and turn ownership: passed")
+
+    # Two simultaneous browser submissions of one logical message share an ID.
+    concurrent_id = uuid.uuid4().hex
+    def submit(_):
+        csrf = owner.request("GET", "/api/auth/csrf")
+        payload = json.dumps({"text":"同一合成消息","clientMessageId":concurrent_id}).encode()
+        request = Request(owner.base + path + "/turns", method="POST", data=payload,
+                          headers={csrf["headerName"]:csrf["token"],"Content-Type":"application/json",
+                                   "Accept":"text/event-stream, application/json"})
+        try:
+            response = owner.open(request, timeout=65)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.code, response.read()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = sorted(pool.map(submit, range(2)))
+    assert [x[0] for x in attempts] == [200,409]
+    assert b"event:done" in attempts[0][1] and json.loads(attempts[1][1])["code"] == "duplicate_turn"
+    assert len(owner.request("GET", path + "/messages")) == 4
 
     memory = {"text": "我更需要先被倾听", "sourceMessageId": messages[0]["id"]}
     other.request("POST", "/api/memories", memory, status=404)

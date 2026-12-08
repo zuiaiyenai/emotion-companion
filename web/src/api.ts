@@ -36,6 +36,7 @@ async function fetchRequest(path: string, options: RequestInit = {}) {
   if (!response.ok) {
     const body: { code?: string } = await response.json().catch(() => ({}))
     if (response.status === 401 || response.status === 403) resetCsrf()
+    if (response.status === 401 && body.code === 'unauthorized') window.dispatchEvent(new Event('companion:expired'))
     throw new ApiError(response.status, body.code ?? 'request_failed')
   }
   return response
