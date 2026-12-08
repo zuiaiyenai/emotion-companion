@@ -19,8 +19,10 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await screenshot('login')
   await page.getByRole('button',{name:'没有账号，注册'}).click()
   await screenshot('register')
-  await page.getByLabel('用户名').fill('demo_'+randomUUID().slice(0,8))
-  await page.getByLabel('密码').fill(randomUUID())
+  const username = 'demo_' + randomUUID().slice(0,8)
+  const password = randomUUID()
+  await page.getByLabel('用户名').fill(username)
+  await page.getByLabel('密码').fill(password)
   await page.getByRole('button',{name:'注册并登录'}).click()
   await expect(await sendAndRead(page, '午后下楼看见一只晒太阳的小猫')).toContainText('我在听')
   await screenshot('casual')
@@ -101,6 +103,37 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await screenshot('interrupted')
   await page.reload()
   await expect(page.locator('article.message.assistant')).toHaveCount(1)
+  // Delay only the browser's receipt of a successful synthetic memory write.
+  await page.getByRole('button', { name: '我的记忆' }).click()
+  let release!: () => void
+  let stored!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const committed = new Promise<void>(resolve => { stored = resolve })
+  await page.route('**/api/memories', async route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    const response = await route.fetch()
+    expect(response.ok()).toBeTruthy()
+    stored()
+    await held
+    await route.fulfill({ response })
+  })
+  await page.getByLabel('添加一条记忆').fill('合成测试偏好')
+  await page.getByRole('button', { name: '保存记忆', exact: true }).click()
+  await committed
+  try {
+    await page.getByRole('button', { name: '退出' }).click()
+    await page.getByLabel('用户名').fill(username)
+    await page.getByLabel('密码').fill(password)
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await page.getByRole('button', { name: '我的记忆' }).click()
+    await expect(page.getByLabel('编辑记忆')).toHaveCount(1)
+    await page.getByLabel('添加一条记忆').fill('新会话草稿')
+  } finally {
+    release()
+  }
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByLabel('编辑记忆')).toHaveCount(1)
+  await expect(page.getByLabel('添加一条记忆')).toHaveValue('新会话草稿')
   await page.getByRole('button',{name:'退出'}).click()
   await expect(page.getByRole('heading',{name:'登录'})).toBeVisible()
 })

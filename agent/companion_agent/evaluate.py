@@ -40,7 +40,7 @@ def summarize(rows, threshold):
             "mrr_at_3": statistics.mean(1/r if r else 0 for r in ranks),
             "false_positives": sum(negatives),
             "positive_reject_rate": rejected / len(ranks),
-            "out_of_domain_recall_rate": sum(negatives) / len(negatives) if negatives else None,
+            "out_of_domain_false_positive_rate": sum(negatives) / len(negatives) if negatives else None,
             "mean_ms": statistics.mean(row["ms"] for row in rows)}
 
 

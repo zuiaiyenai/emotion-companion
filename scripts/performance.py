@@ -20,14 +20,21 @@ def measure(client, path):
     first = None
     done = False
     with client.open(Request(client.base + path + "/turns", data=data, headers=headers), timeout=65) as response:
-        for line in response:
-            event = line.strip()
-            if event == b"event:delta" and first is None:
-                first = (time.perf_counter()-started)*1000
-            elif event == b"event:done":
-                done = True
-            elif event == b"event:error":
-                raise RuntimeError("generation failed")
+        event = b""
+        for raw in response:
+            line = raw.rstrip(b"\r\n")
+            if line.startswith(b"event:"):
+                event = line[6:].strip()
+            elif line.startswith(b"data:"):
+                payload = json.loads(line[5:])
+                if event == b"delta" and first is None and payload.get("text"):
+                    first = (time.perf_counter() - started) * 1000
+                elif event == b"done" and payload.get("turnId"):
+                    done = True
+                elif event == b"error":
+                    raise RuntimeError("generation failed")
+            elif not line:
+                event = b""
     if not done or first is None:
         raise RuntimeError("incomplete stream")
     return first, (time.perf_counter()-started)*1000

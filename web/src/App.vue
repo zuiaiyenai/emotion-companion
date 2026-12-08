@@ -99,8 +99,9 @@ async function scrollToEnd() {
 }
 
 async function send() {
+  const owner = user.value
   const text = input.value.trim()
-  if (!text || sending.value || running.value) return
+  if (!owner || !text || sending.value || running.value) return
   error.value = ''
   sending.value = true
   pendingUser.value = text
@@ -113,30 +114,35 @@ async function send() {
       const conversation = await api<Conversation>('/api/conversations', json('POST', {
         title: [...text].slice(0, 22).join(''),
       }))
+      if (owner !== user.value) return
       id = conversation.id
       active.value = id
       conversations.value.unshift(conversation)
     }
     await streamTurn(id, text, crypto.randomUUID(), part => {
+      if (owner !== user.value) return
       partial.value += part
       void scrollToEnd()
     }, streamController.signal)
   } catch (cause) {
+    if (owner !== user.value) return
     error.value = errorText(cause)
     if (!id || (cause instanceof ApiError && [400, 401, 403, 429].includes(cause.status))) {
       input.value = text
     }
   } finally {
-    if (id) {
+    if (id && owner === user.value) {
       try {
         await Promise.all([refreshMessages(id), loadConversations()])
       } catch (cause) {
         error.value ||= errorText(cause)
       }
     }
-    pendingUser.value = ''
-    partial.value = ''
-    sending.value = false
+    if (owner === user.value) {
+      pendingUser.value = ''
+      partial.value = ''
+      sending.value = false
+    }
   }
 }
 
@@ -201,12 +207,14 @@ async function openMemories(message?: Message) {
 }
 
 async function saveMemory() {
-  if (!memoryDraft.value.trim()) return
+  const owner = user.value
+  if (!owner || !memoryDraft.value.trim()) return
   error.value = ''
   try {
     const item = await api<Memory>('/api/memories', json('POST', {
       text: memoryDraft.value.trim(), sourceMessageId: memorySource.value,
     }))
+    if (owner !== user.value) return
     memories.value.unshift(item)
     memoryDraft.value = ''
     memorySource.value = undefined
@@ -237,7 +245,9 @@ async function removeMemory(item: Memory) {
 }
 
 function expired() {
+  signingUp.value = false
   streamController?.abort()
+  sending.value = false
   pendingUser.value = ''
   partial.value = ''
   password.value = ''
