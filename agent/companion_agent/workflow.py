@@ -30,6 +30,12 @@ class ChatState(TypedDict, total=False):
     result: ChatResult
 
 
+def retrieval_query(current: str, previous_user: str | None) -> str:
+    if previous_user and len(current) < 28:
+        return previous_user[:180] + "。" + current
+    return current
+
+
 class Workflow:
     def __init__(self, model: Model, retriever: Retriever | None) -> None:
         self.model = model
@@ -66,10 +72,8 @@ class Workflow:
         if self.retriever is None:
             return {"cards": []}
         request = state["request"]
-        query = request.text
         previous_user = next((item.text for item in reversed(request.history) if item.role == "user"), None)
-        if previous_user and len(query) < 28:
-            query = previous_user[:180] + "。" + query
+        query = retrieval_query(request.text, previous_user)
         start = time.monotonic()
         self.metrics['searches'] += 1
         try:

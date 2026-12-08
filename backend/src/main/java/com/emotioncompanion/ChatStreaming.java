@@ -58,7 +58,7 @@ class ChatStreaming {
         return emitter;
     }
 
-    private void send(Domain.BeginTurn turn, SseEmitter emitter) {
+    void send(Domain.BeginTurn turn, SseEmitter emitter) {
         try {
             emitter.send(SseEmitter.event().name("accepted").data(Map.of("turnId", turn.id())));
             Domain.AgentReply reply = agent.stream(turn.input(), text ->

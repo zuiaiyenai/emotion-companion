@@ -31,7 +31,9 @@ let interval: ReturnType<typeof setInterval> | undefined
 let requestNumber = 0
 
 async function loadConversations() {
-  conversations.value = await api<Conversation[]>('/api/conversations')
+  const owner = user.value
+  const rows = await api<Conversation[]>('/api/conversations')
+  if (owner && owner === user.value) conversations.value = rows
 }
 
 async function refreshMessages(id: string) {
@@ -165,12 +167,7 @@ async function signOut() {
   try {
     await api('/api/auth/logout', { method: 'POST' })
     resetCsrf()
-    user.value = undefined
-    conversations.value = []
-    memories.value = []
-    memoryDraft.value = ''
-    memorySource.value = undefined
-    newConversation()
+    expired()
   } catch (cause) {
     error.value = errorText(cause)
   }
@@ -195,7 +192,9 @@ async function openMemories(message?: Message) {
   memoryDraft.value = message ? [...message.text].slice(0, 300).join('') : ''
   memorySource.value = message?.id
   try {
-    memories.value = await api<Memory[]>('/api/memories')
+    const owner = user.value
+    const rows = await api<Memory[]>('/api/memories')
+    if (owner && owner === user.value) memories.value = rows
   } catch (cause) {
     error.value = errorText(cause)
   }
@@ -239,6 +238,9 @@ async function removeMemory(item: Memory) {
 
 function expired() {
   streamController?.abort()
+  pendingUser.value = ''
+  partial.value = ''
+  password.value = ''
   user.value = undefined
   conversations.value = []
   memories.value = []

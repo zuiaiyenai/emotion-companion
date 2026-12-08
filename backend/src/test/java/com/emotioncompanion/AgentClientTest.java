@@ -32,7 +32,7 @@ class AgentClientTest {
             var error = assertThrows(ApiException.class, () ->
                     client(server.getAddress().getPort(), Duration.ofSeconds(2)).stream(INPUT, deltas::add));
             assertEquals("agent_disconnected", error.code);
-            assertEquals(List.of("你好"), deltas);
+            assertTrue(deltas.isEmpty());
         } finally {
             server.stop(0);
         }
@@ -58,6 +58,38 @@ class AgentClientTest {
         }
         var error = assertThrows(ApiException.class, () -> client(port, Duration.ofSeconds(2)).preview(INPUT));
         assertEquals(503, error.status);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"unknown-ref", "text-mismatch", "unknown-mode", "duplicate-ref"})
+    void malformedFinalReplyNeverReachesTheBrowser(String problem) throws Exception {
+        String text = "unknown-ref".equals(problem) ? "答复 [S2]" : "答复 [S1]";
+        String delta = "text-mismatch".equals(problem) ? "先前的草稿" : text;
+        var source = new Source("S1", "知识卡", "https://www.who.int/zh/news-room/questions-and-answers/item/stress");
+        var reply = new AgentReply(text, "unknown-mode".equals(problem) ? "other" : "advice",
+                "duplicate-ref".equals(problem) ? List.of(source, source) :
+                "unknown-ref".equals(problem) ? List.of() : List.of(source));
+        var json = JsonMapper.builder().build();
+        String stream = json.writeValueAsString(new AgentEvent("delta", delta, null, null)) + "\n"
+                + json.writeValueAsString(new AgentEvent("done", null, reply, null)) + "\n";
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/chat/stream", exchange -> {
+            try (exchange) {
+                byte[] bytes = stream.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            var visible = new ArrayList<String>();
+            var error = assertThrows(ApiException.class, () ->
+                    client(server.getAddress().getPort(), Duration.ofSeconds(2)).stream(INPUT, visible::add));
+            assertEquals("agent_invalid_response", error.code);
+            assertTrue(visible.isEmpty());
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static AgentClient client(int port, Duration timeout) {
