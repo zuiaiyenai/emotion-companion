@@ -2,6 +2,10 @@ name: Manual Bailian acceptance
 on:
   workflow_dispatch:
     inputs:
+      transport:
+        description: Run one additional live conversation through the Java SSE endpoint
+        default: false
+        type: boolean
       count:
         description: "Synthetic evaluation cases after the connection probe (0 to 62)"
         default: '0'
@@ -68,6 +72,28 @@ jobs:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           CASE_COUNT: ${{ inputs.count }}
         run: python -m companion_agent.quality --provider qwen --limit "$CASE_COUNT" --output ../.artifacts/real-model.json
+      - name: Build an isolated chat stack
+        if: inputs.transport
+        run: |
+          for key in POSTGRES_PASSWORD KNOWLEDGE_PASSWORD REDIS_PASSWORD AGENT_TOKEN; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+            export "$key=$value"
+          done
+          docker compose -f compose.yaml -f compose.app.yaml build
+      - name: Validate a real model reply through the frontend proxy and database
+        if: inputs.transport
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          AGENT_PROVIDER: qwen
+          RAG_ENABLED: 'true'
+        run: |
+          compose=(docker compose -f compose.yaml -f compose.app.yaml)
+          "${compose[@]}" up -d --no-build --wait --wait-timeout 180
+          curl -fsS --retry 40 --retry-all-errors --retry-delay 2 http://127.0.0.1:5173/api/auth/csrf -o /dev/null
+          "${compose[@]}" exec -T -e KNOWLEDGE_WRITE_DSN="postgresql://companion:$POSTGRES_PASSWORD@postgres/emotion_companion" agent python -m companion_agent.seed_knowledge
+          python scripts/real-chat-smoke.py
       - uses: actions/upload-artifact@v4
         if: always() && inputs.count != '0'
         with:
