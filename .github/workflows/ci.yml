@@ -70,9 +70,6 @@ jobs:
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:8080/api/auth/csrf -o /dev/null
           curl -fsS http://127.0.0.1:8080/actuator/health/readiness
           python scripts/smoke.py
-          npm --prefix web run dev > "$RUNNER_TEMP/web.log" 2>&1 &
-          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173 -o /dev/null
-          npm --prefix web run e2e
           python scripts/performance.py
       - name: Native pgvector retrieval benchmark
         working-directory: agent
@@ -86,6 +83,11 @@ jobs:
           BACKEND_PORT=8081 AGENT_URL=http://127.0.0.1:8011 java -jar ../backend/target/companion-backend-*.jar > "$RUNNER_TEMP/rag-backend.log" 2>&1 &
           curl -fsS --retry 35 --retry-all-errors --retry-delay 2 http://127.0.0.1:8081/health -o /dev/null
           python ../scripts/smoke.py --rag --base http://127.0.0.1:8081
+      - name: Browser journey with seeded knowledge and memory updates
+        run: |
+          BACKEND_URL=http://127.0.0.1:8081 npm --prefix web run dev > "$RUNNER_TEMP/web.log" 2>&1 &
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173 -o /dev/null
+          npm --prefix web run e2e
       - name: Isolated backup and dependency recovery
         run: |
           # Earlier smoke, browser and performance scenarios create eight synthetic users.

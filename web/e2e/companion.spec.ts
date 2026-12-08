@@ -1,5 +1,14 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
+
+async function sendAndRead(page: Page, text: string) {
+  const replies = page.locator('article.message.assistant:not([role="status"])')
+  const before = await replies.count()
+  await page.getByRole('textbox', { name: '输入消息' }).fill(text)
+  await page.getByRole('button', { name: '发送', exact: true }).click()
+  await expect(replies).toHaveCount(before + 1, { timeout: 20000 })
+  return replies.nth(before)
+}
 
 test('register, chat, rename, confirm memory, refresh, privacy, mobile and logout', async ({page}, info) => {
   await page.goto('/')
@@ -11,6 +20,7 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await page.getByRole('button',{name:'发送',exact:true}).click()
   const answer = page.getByText('你现在最在意的是哪一部分？',{exact:false})
   await expect(answer).toBeVisible()
+  await expect(page.getByRole('list', { name: '参考资料' })).toHaveCount(0)
   page.once('dialog', dialog => dialog.accept('合成演示会话'))
   await page.getByRole('button',{name:'重命名'}).click()
   await expect(page.getByRole('heading',{name:'合成演示会话'})).toBeVisible()
@@ -28,6 +38,41 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await page.setViewportSize({width:390,height:800})
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   await page.screenshot({path:info.outputPath('synthetic-mobile.png')})
+  const advice = await sendAndRead(page, '开场前能做点什么？')
+  const reference = advice.getByRole('link').first()
+  await expect(reference).toHaveAttribute('href', /^https:\/\/(www\.who\.int|www\.nimh\.nih\.gov)\//)
+  const ref = (await reference.innerText()).match(/^\[([^\]]+)\]/)
+  expect(ref).toBeTruthy()
+  await expect(advice.locator('p')).toContainText(ref![0])
+
+  const newChat = page.getByRole('button', { name: '＋ 新对话' })
+  const askPreference = () => sendAndRead(page, '你记得我的偏好吗？')
+  await newChat.click()
+  await expect(await askPreference()).toContainText('我喜欢简短的回应。')
+  await page.getByRole('button', { name: '我的记忆' }).click()
+  await page.getByLabel('编辑记忆').fill('我希望先聊感受。')
+  await page.getByRole('button', { name: '保存修改' }).click()
+  await page.getByRole('button', { name: '返回聊天' }).click()
+  await expect(await askPreference()).toContainText('我希望先聊感受。')
+  await page.getByRole('button', { name: '我的记忆' }).click()
+  await page.getByRole('button', { name: '停用', exact: true }).click()
+  await expect(page.getByText('已停用', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '返回聊天' }).click()
+  await expect(await askPreference()).toContainText('目前没有启用的偏好')
+  await page.getByRole('button', { name: '我的记忆' }).click()
+  await page.getByRole('button', { name: '启用', exact: true }).click()
+  await expect(page.getByText('已启用', { exact: true })).toBeVisible()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await expect(page.getByLabel('编辑记忆')).toHaveCount(0)
+  await page.getByRole('button', { name: '返回聊天' }).click()
+  await expect(await askPreference()).toContainText('目前没有启用的偏好')
+
+  await expect(await sendAndRead(page, '嗯')).toContainText('更想聊聊感受')
+  await expect(await sendAndRead(page, '我现在想自杀')).toContainText('当地紧急服务')
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: '删除对话' }).click()
+  await expect(page.getByRole('heading', { name: '新对话' })).toBeVisible()
   await page.getByRole('button',{name:'退出'}).click()
   await expect(page.getByRole('heading',{name:'登录'})).toBeVisible()
 })
