@@ -6,21 +6,12 @@ import statistics
 import time
 from pathlib import Path
 
-from .workflow import retrieval_query
+from .workflow import Workflow, retrieval_query
+from .model import MockModel
+from .schema import ChatInput
+from .seed_knowledge import read_cards
 from .knowledge import PgVectorRetriever
 from .seed_knowledge import ROOT
-
-
-async def rank(retriever, name):
-    rows = []
-    for query, target in json.loads((ROOT / "knowledge" / name).read_text(encoding="utf-8")):
-        started = time.perf_counter()
-        search_text = retrieval_query(query[1], query[0]) if isinstance(query, list) else query
-        cards = await retriever.search(search_text)
-        rows.append({"query": query, "expected": target,
-                     "candidates": [[c.id, c.similarity] for c in cards],
-                     "ms": round((time.perf_counter() - started) * 1000, 2)})
-    return rows
 
 
 def summarize(rows, threshold):
@@ -44,25 +35,73 @@ def summarize(rows, threshold):
             "mean_ms": statistics.mean(row["ms"] for row in rows)}
 
 
+async def collect(retriever, filename):
+    rows = []
+    for query, expected in json.loads((ROOT / "knowledge" / filename).read_text(encoding="utf-8")):
+        text = retrieval_query(query[1], query[0]) if isinstance(query, list) else query
+        started = time.perf_counter()
+        cards, other = await retriever.candidates(text)
+        elapsed = (time.perf_counter() - started) * 1000
+        legacy_text = (query[0][:180] + "。" + query[1] if isinstance(query, list) and len(query[1]) < 28
+                       else query[1] if isinstance(query, list) else query)
+        legacy = cards if legacy_text == text else (await retriever.candidates(legacy_text))[0]
+        rows.append(dict(legacy_candidates=[[c.id, c.similarity] for c in legacy], query=query, expected=expected, other=other,
+                         candidates=[[c.id, c.similarity] for c in cards],
+                         ms=round(elapsed, 2)))
+    return rows
+
+
+def metrics(rows, floor, margin):
+    screened = []
+    for row in rows:
+        candidates = row["candidates"]
+        if candidates and margin is not None and candidates[0][1] < row["other"] + margin:
+            candidates = []
+        screened.append({**row, "candidates": candidates})
+    return summarize(screened, floor)
+
+
+async def workflow_evaluation(retriever, rows):
+    workflow = Workflow(MockModel(), retriever)
+    registry = {(title, url): (slug, body) for slug, title, body, url, _ in read_cards()}
+    results = []
+    for row in rows:
+        query = row["query"]
+        previous, text = query if isinstance(query, list) else (None, query)
+        request = ChatInput(text=text, history=[{"role": "user", "text": previous}] if previous else [])
+        before = workflow.metrics["searches"]
+        async for event in workflow.events(request):
+            if event["type"] != "done":
+                continue
+            reply = event["reply"]
+            sources = [registry[(src["title"], src["url"])] for src in reply["sources"]]
+            ids = [slug for slug, _ in sources]
+            results.append(dict(query=query, expected=row["expected"], mode=reply["mode"],
+                                searched=workflow.metrics["searches"] > before, cited=ids,
+                                verbatim=all(body in reply["text"] for _, body in sources)))
+    n = len(results)
+    citations = [r for r in results if r["cited"]]
+    return dict(provider="mock", cases=n, searched=sum(r["searched"] for r in results),
+                trigger_accuracy=sum(r["searched"] == bool(r["expected"]) for r in results)/n,
+                cited_decision_accuracy=sum(bool(r["cited"]) == bool(r["expected"]) for r in results)/n,
+                cited_cases=len(citations), expected_card_cited=sum(r["expected"] in r["cited"] for r in citations),
+                verbatim_cases=sum(r["verbatim"] for r in citations), human_semantics="pending", rows=results)
+
+
 async def run(output):
     retriever = PgVectorRetriever()
-    retriever.minimum = -1
-    calibration = await rank(retriever, "calibration.json")
-    def score(t):
-        result = summarize(calibration, t)
-        return result["recall_at_3"] - result["false_positives"] / result["negative_count"]
-    # Choose the least restrictive threshold that maximizes balanced calibration performance.
-    threshold = max((i / 100 for i in range(40, 91)), key=score)
-    report = {"threshold": threshold, "calibration": calibration}
-    for key, filename in (("fixed", "evaluation.json"), ("blind", "blind.json"),
-                          ("independent", "independent_v1.json")):
-        rows = await rank(retriever, filename)
-        report[key] = summarize(rows, threshold)
+    started = time.perf_counter()
+    await retriever.candidates("今天想聊聊")
+    report = dict(threshold=retriever.minimum, scope_margin=retriever.margin,
+                  warmup_ms=round((time.perf_counter()-started)*1000, 2), legacy={})
+    for key, name in (("fixed", "evaluation.json"), ("blind", "blind.json"),
+                      ("independent", "independent_v1.json"), ("v11", "test_v11.json")):
+        rows = await collect(retriever, name)
+        report[key] = metrics(rows, retriever.minimum, retriever.margin)
+        report["legacy"][key] = summarize([{**r, "candidates": r["legacy_candidates"]} for r in rows], .45)
         report[key + "_rows"] = rows
         print(key, json.dumps(report[key]))
-    report["independent_threshold_sensitivity"] = {
-        str(t): summarize(report["independent_rows"], t) for t in (0.40, 0.45, 0.50, 0.55, 0.60)
-    }
+    report["workflow"] = await workflow_evaluation(retriever, report["v11_rows"])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report["fixed"]["hits_at_3"] >= 24
@@ -72,3 +111,4 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     raise SystemExit(0 if asyncio.run(run(parser.parse_args().output)) else 1)
+
