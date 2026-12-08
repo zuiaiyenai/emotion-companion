@@ -1,4 +1,5 @@
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
 import json
 import uuid
@@ -10,7 +11,8 @@ from urllib.request import HTTPCookieProcessor, Request, build_opener
 class Client:
     def __init__(self, base):
         self.base = base
-        self.open = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar())).open
+        self.cookies = http.cookiejar.CookieJar()
+        self.open = build_opener(HTTPCookieProcessor(self.cookies)).open
 
     def request(self, method, route, data=None, *, status=200, form=False, stream=False):
         headers = {"Accept": "text/event-stream, application/json"} if stream else {}
@@ -44,6 +46,8 @@ def smoke(base, rag=False):
     path = "/api/conversations/" + row["id"]
     assert owner.request("GET", path + "/messages") == []
     assert other.request("POST", path + "/preview", {"text": "你好"}, status=404)["code"] == "not_found"
+    other.request("PUT", path, {"title": "合成测试"}, status=404)
+    assert owner.request("PUT", path, {"title": "答辩前"})["title"] == "答辩前"
     preview = owner.request("POST", path + "/preview", {"text": "明天答辩，我很紧张。"})
     assert preview["mode"] == "listen" and not preview["sources"]
     assert owner.request("GET", path + "/messages") == []
@@ -60,10 +64,33 @@ def smoke(base, rag=False):
     assert messages[-1]["status"] == "completed"
     duplicate = owner.request("POST", path + "/turns", send, status=409, stream=True)
     assert duplicate["code"] == "duplicate_turn" and messages[-1]["turnId"] == duplicate["turnId"]
+    conflict = owner.request("POST", path + "/turns", {**send, "text": "换一句话"}, status=409, stream=True)
+    assert conflict["code"] == "message_id_conflict"
+    assert owner.request("GET", path + "/messages?limit=1&offset=1") == messages[:1]
     assert len(owner.request("GET", path + "/messages")) == 2
     assert owner.request("GET", path + "/turns/" + duplicate["turnId"])["status"] == "completed"
     other.request("GET", path + "/messages", status=404)
     print("SSE, history, idempotency and turn ownership: passed")
+
+    # Two simultaneous browser submissions of one logical message share an ID.
+    concurrent_id = uuid.uuid4().hex
+    def submit(_):
+        csrf = owner.request("GET", "/api/auth/csrf")
+        payload = json.dumps({"text":"同一合成消息","clientMessageId":concurrent_id}).encode()
+        request = Request(owner.base + path + "/turns", method="POST", data=payload,
+                          headers={csrf["headerName"]:csrf["token"],"Content-Type":"application/json",
+                                   "Accept":"text/event-stream, application/json"})
+        try:
+            response = owner.open(request, timeout=65)
+        except HTTPError as error:
+            response = error
+        with response:
+            return response.code, response.read()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = sorted(pool.map(submit, range(2)))
+    assert [x[0] for x in attempts] == [200,409]
+    assert b"event:done" in attempts[0][1] and json.loads(attempts[1][1])["code"] == "duplicate_turn"
+    assert len(owner.request("GET", path + "/messages")) == 4
 
     memory = {"text": "我更需要先被倾听", "sourceMessageId": messages[0]["id"]}
     other.request("POST", "/api/memories", memory, status=404)

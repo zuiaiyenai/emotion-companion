@@ -32,6 +32,14 @@ class ChatStore {
         return owned(id, userId);
     }
 
+    @Transactional
+    Conversation renameConversation(String id, String userId, String title) {
+        if (db.renameConversation(id, userId, title.strip()) != 1) {
+            throw missing();
+        }
+        return owned(id, userId);
+    }
+
     void deleteConversation(String id, String userId) {
         if (db.deleteConversation(id, userId) != 1) {
             throw missing();
@@ -39,9 +47,12 @@ class ChatStore {
     }
 
     @Transactional(readOnly = true)
-    List<Message> messages(String id, String userId) {
+    List<Message> messages(String id, String userId, int limit, int offset) {
         owned(id, userId);
-        return oldestFirst(db.messages(id, userId));
+        if (limit < 1 || limit > 200 || offset < 0) {
+            throw new ApiException(400, "invalid_page");
+        }
+        return oldestFirst(db.messages(id, userId, limit, offset));
     }
 
     Turn turn(String id, String turnId, String userId) {
@@ -65,7 +76,9 @@ class ChatStore {
         }
         Turn duplicate = db.byClientId(id, body.clientMessageId());
         if (duplicate != null) {
-            throw new ApiException(409, "duplicate_turn", duplicate.id());
+            String code = body.text().strip().equals(db.userText(duplicate.id()))
+                    ? "duplicate_turn" : "message_id_conflict";
+            throw new ApiException(409, code, duplicate.id());
         }
         Turn active = db.generating(id);
         if (active != null) {
@@ -109,6 +122,12 @@ class ChatStore {
             throw missing();
         }
         String id = UUID.randomUUID().toString();
+        if (db.lockOwner(userId) == null) {
+            throw missing();
+        }
+        if (db.memoryCount(userId) >= 100) {
+            throw new ApiException(409, "memory_limit");
+        }
         db.insertMemory(id, userId, body.text().strip(), source);
         return db.memory(id, userId);
     }

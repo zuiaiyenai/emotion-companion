@@ -10,7 +10,7 @@ const password = ref('')
 const signingUp = ref(false)
 const authBusy = ref(false)
 const error = ref('')
-const panel = ref<'chat' | 'memories'>('chat')
+const panel = ref<'chat' | 'memories' | 'privacy'>('chat')
 const conversations = ref<Conversation[]>([])
 const active = ref<string>()
 const messages = ref<Message[]>([])
@@ -21,6 +21,8 @@ const pendingUser = ref('')
 const partial = ref('')
 const memoryDraft = ref('')
 const memorySource = ref<string>()
+const hasOlder = ref(false)
+const loadingOlder = ref(false)
 const thread = ref<HTMLElement>()
 const running = computed(() => messages.value.at(-1)?.status === 'generating')
 const title = computed(() => conversations.value.find(item => item.id === active.value)?.title ?? '新对话')
@@ -29,22 +31,51 @@ let interval: ReturnType<typeof setInterval> | undefined
 let requestNumber = 0
 
 async function loadConversations() {
-  conversations.value = await api<Conversation[]>('/api/conversations')
+  const owner = user.value
+  const rows = await api<Conversation[]>('/api/conversations')
+  if (owner && owner === user.value) conversations.value = rows
 }
 
 async function refreshMessages(id: string) {
   const number = ++requestNumber
-  const result = await api<Message[]>('/api/conversations/' + id + '/messages')
+  const result = await api<Message[]>('/api/conversations/' + id + '/messages?limit=40')
   if (active.value === id && number === requestNumber) {
+    hasOlder.value = result.length === 40
     messages.value = result
     await scrollToEnd()
   }
+}
+
+async function olderMessages() {
+  const id = active.value
+  if (!id || loadingOlder.value) return
+  loadingOlder.value = true
+  try {
+    const rows = await api<Message[]>('/api/conversations/' + id + '/messages?limit=40&offset=' + messages.value.length)
+    if (active.value !== id) return
+    const seen = new Set(messages.value.map(row => row.id))
+    messages.value.unshift(...rows.filter(row => !seen.has(row.id)))
+    hasOlder.value = rows.length === 40
+  } catch (cause) { error.value = errorText(cause) }
+  finally { loadingOlder.value = false }
+}
+
+async function renameConversation() {
+  const id = active.value
+  if (!id) return
+  const name = window.prompt('新的会话名称', title.value)?.trim()
+  if (!name) return
+  try {
+    await api('/api/conversations/' + id, json('PUT', { title: name }))
+    await loadConversations()
+  } catch (cause) { error.value = errorText(cause) }
 }
 
 async function pick(id: string) {
   error.value = ''
   panel.value = 'chat'
   active.value = id
+  hasOlder.value = false
   messages.value = []
   try {
     await refreshMessages(id)
@@ -56,6 +87,7 @@ async function pick(id: string) {
 function newConversation() {
   panel.value = 'chat'
   active.value = undefined
+  hasOlder.value = false
   messages.value = []
   input.value = ''
   error.value = ''
@@ -67,8 +99,9 @@ async function scrollToEnd() {
 }
 
 async function send() {
+  const owner = user.value
   const text = input.value.trim()
-  if (!text || sending.value || running.value) return
+  if (!owner || !text || sending.value || running.value) return
   error.value = ''
   sending.value = true
   pendingUser.value = text
@@ -81,30 +114,35 @@ async function send() {
       const conversation = await api<Conversation>('/api/conversations', json('POST', {
         title: [...text].slice(0, 22).join(''),
       }))
+      if (owner !== user.value) return
       id = conversation.id
       active.value = id
       conversations.value.unshift(conversation)
     }
     await streamTurn(id, text, crypto.randomUUID(), part => {
+      if (owner !== user.value) return
       partial.value += part
       void scrollToEnd()
     }, streamController.signal)
   } catch (cause) {
+    if (owner !== user.value) return
     error.value = errorText(cause)
     if (!id || (cause instanceof ApiError && [400, 401, 403, 429].includes(cause.status))) {
       input.value = text
     }
   } finally {
-    if (id) {
+    if (id && owner === user.value) {
       try {
         await Promise.all([refreshMessages(id), loadConversations()])
       } catch (cause) {
         error.value ||= errorText(cause)
       }
     }
-    pendingUser.value = ''
-    partial.value = ''
-    sending.value = false
+    if (owner === user.value) {
+      pendingUser.value = ''
+      partial.value = ''
+      sending.value = false
+    }
   }
 }
 
@@ -135,12 +173,7 @@ async function signOut() {
   try {
     await api('/api/auth/logout', { method: 'POST' })
     resetCsrf()
-    user.value = undefined
-    conversations.value = []
-    memories.value = []
-    memoryDraft.value = ''
-    memorySource.value = undefined
-    newConversation()
+    expired()
   } catch (cause) {
     error.value = errorText(cause)
   }
@@ -165,19 +198,23 @@ async function openMemories(message?: Message) {
   memoryDraft.value = message ? [...message.text].slice(0, 300).join('') : ''
   memorySource.value = message?.id
   try {
-    memories.value = await api<Memory[]>('/api/memories')
+    const owner = user.value
+    const rows = await api<Memory[]>('/api/memories')
+    if (owner && owner === user.value) memories.value = rows
   } catch (cause) {
     error.value = errorText(cause)
   }
 }
 
 async function saveMemory() {
-  if (!memoryDraft.value.trim()) return
+  const owner = user.value
+  if (!owner || !memoryDraft.value.trim()) return
   error.value = ''
   try {
     const item = await api<Memory>('/api/memories', json('POST', {
       text: memoryDraft.value.trim(), sourceMessageId: memorySource.value,
     }))
+    if (owner !== user.value) return
     memories.value.unshift(item)
     memoryDraft.value = ''
     memorySource.value = undefined
@@ -207,7 +244,23 @@ async function removeMemory(item: Memory) {
   }
 }
 
+function expired() {
+  signingUp.value = false
+  streamController?.abort()
+  sending.value = false
+  pendingUser.value = ''
+  partial.value = ''
+  password.value = ''
+  user.value = undefined
+  conversations.value = []
+  memories.value = []
+  memoryDraft.value = ''
+  memorySource.value = undefined
+  newConversation()
+}
+
 onMounted(async () => {
+  window.addEventListener('companion:expired', expired)
   try {
     user.value = await api<Profile>('/api/auth/me')
     await loadConversations()
@@ -225,6 +278,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  window.removeEventListener('companion:expired', expired)
   clearInterval(interval)
   streamController?.abort()
 })
@@ -256,6 +310,7 @@ onUnmounted(() => {
       </nav>
       <div class="sidebar-bottom">
         <button :class="{ selected: panel === 'memories' }" :disabled="sending" @click="openMemories()">我的记忆</button>
+        <button :disabled="sending" @click="panel = 'privacy'">隐私说明</button>
         <div class="account"><span>{{ user.username }}</span><button class="plain" :disabled="sending" @click="signOut">退出</button></div>
       </div>
     </aside>
@@ -263,9 +318,11 @@ onUnmounted(() => {
     <section v-if="panel === 'chat'" class="content">
       <header class="topbar">
         <h1>{{ title }}</h1>
+        <button v-if="active" class="plain" :disabled="sending" @click="renameConversation">重命名</button>
         <button v-if="active" class="plain danger" :disabled="sending" @click="removeConversation">删除对话</button>
       </header>
       <div ref="thread" class="thread" aria-label="聊天记录">
+        <button v-if="hasOlder" class="plain" :disabled="loadingOlder || sending || running" @click="olderMessages">查看更早消息</button>
         <div v-if="!messages.length && !pendingUser" class="welcome">
           <span class="brand-symbol large">伴</span>
           <h2>今天想聊些什么？</h2>
@@ -291,6 +348,7 @@ onUnmounted(() => {
       </div>
       <div class="composer">
         <p v-if="error" role="alert" class="notice">{{ error }}</p>
+        <button v-if="sending" class="plain" @click="streamController?.abort()">停止接收回复</button>
         <form @submit.prevent="send">
           <textarea v-model="input" aria-label="输入消息" placeholder="说说此刻的感受…" rows="2" maxlength="2000"
             @keydown="onComposerKey" />
@@ -300,6 +358,15 @@ onUnmounted(() => {
       </div>
     </section>
 
+    <section v-else-if="panel === 'privacy'" class="content">
+      <header class="topbar"><h1>隐私说明</h1><button class="plain" @click="panel = 'chat'">返回聊天</button></header>
+      <div class="memory-page">
+        <p>文字消息保存在本项目的数据库。只有你确认保存并启用的偏好才进入跨会话记忆。</p>
+        <p>启用百炼后，当前消息、近期对话、已启用的记忆和采用的公共资料可能发送给模型服务。模拟模式在本机生成回复。</p>
+        <p>删除对话会一并删除从中保存的记忆。停用或删除记忆从下一轮生效；历史回复和已发送给模型服务的数据有各自的保留周期。</p>
+        <p>伴语提供日常文字支持。遇到紧迫危险，请联系当地紧急帮助或身边可信任的人。</p>
+      </div>
+    </section>
     <section v-else class="content">
       <header class="topbar"><h1>我的记忆</h1><button class="plain" @click="panel = 'chat'; error = ''">返回聊天</button></header>
       <div class="memory-page">

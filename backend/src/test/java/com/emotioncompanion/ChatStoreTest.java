@@ -42,12 +42,15 @@ class ChatStoreTest {
         when(mapper.lockConversation("session", "owner")).thenReturn(new Conversation("session", "test", Instant.now()));
         when(mapper.byClientId("session", "client")).thenReturn(new Turn("existing", "client", "completed"));
 
+        when(mapper.userText("existing")).thenReturn("Hi");
         var duplicate = assertThrows(ApiException.class, () -> store.begin("session", "owner", new Send("Hi", "client")));
 
         assertEquals(409, duplicate.status);
+        assertEquals("duplicate_turn", duplicate.code);
         assertEquals("existing", duplicate.turnId);
         verify(mapper).lockConversation("session", "owner");
         verify(mapper).byClientId("session", "client");
+        verify(mapper).userText("existing");
         verifyNoMoreInteractions(mapper);
     }
 

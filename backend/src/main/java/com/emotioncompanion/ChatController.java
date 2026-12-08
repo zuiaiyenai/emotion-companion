@@ -41,6 +41,11 @@ class ChatController {
         return store.createConversation(principal.getName(), request.title());
     }
 
+    @PutMapping("/api/conversations/{id}")
+    Conversation rename(Principal principal, @PathVariable String id, @Valid @RequestBody ConversationRequest request) {
+        return store.renameConversation(id, principal.getName(), request.title());
+    }
+
     @DeleteMapping("/api/conversations/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(Principal principal, @PathVariable String id) {
@@ -48,8 +53,10 @@ class ChatController {
     }
 
     @GetMapping("/api/conversations/{id}/messages")
-    List<Message> messages(Principal principal, @PathVariable String id) {
-        return store.messages(id, principal.getName());
+    List<Message> messages(Principal principal, @PathVariable String id,
+                           @RequestParam(defaultValue = "200") int limit,
+                           @RequestParam(defaultValue = "0") int offset) {
+        return store.messages(id, principal.getName(), limit, offset);
     }
 
     @PostMapping("/api/conversations/{id}/preview")

@@ -36,6 +36,9 @@ def rig(monkeypatch):
     ("你好，今天天气不错。", "chat"),
     ("明天要答辩，我很紧张。", "listen"),
     ("不知道", "clarify"),
+    ("能推荐一本小说吗？", "chat"),
+    ("看完电影回家后我现在想伤害自己。", "support"),
+    ("小说人物说我想死。", "chat"),
     ("我现在想自杀。", "support"),
     ("我快撑不下去了。", "support"),
     ("电影台词里写的是我想死。", "chat"),
@@ -59,11 +62,21 @@ def test_advice_grounds_short_followup_and_returns_only_cited_card(rig):
     )
     chunks = [json.loads(line) for line in response.text.splitlines()]
     assert response.headers["content-type"].startswith("application/x-ndjson")
-    assert [chunk["type"] for chunk in chunks] == ["delta", "delta", "done"]
+    assert [chunk["type"] for chunk in chunks] == ["delta", "done"]
+    assert chunks[0]["text"] == chunks[-1]["reply"]["text"]
     assert knowledge.queries == ["明天有答辩。开场前能做点什么？"]
     assert chunks[-1]["reply"]["sources"] == [
         {"ref": "S1", "title": "回到当下", "url": "https://example.org/ground"}
     ]
+
+
+def test_explicit_exercise_request_retrieves_without_how_to_keyword(rig):
+    client, knowledge = rig
+    text = "我有点紧张，能推荐一个把注意力带回当下的小练习吗？"
+    reply = client.post("/internal/chat/preview", headers=AUTH, json={"text": text})
+    assert reply.status_code == 200
+    assert reply.json()["mode"] == "advice" and knowledge.queries == [text]
+    assert [source["ref"] for source in reply.json()["sources"]] == ["S1"]
 
 
 def test_knowledge_unavailable_falls_back_without_sources(rig):

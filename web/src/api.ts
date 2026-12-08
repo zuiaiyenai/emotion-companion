@@ -36,6 +36,7 @@ async function fetchRequest(path: string, options: RequestInit = {}) {
   if (!response.ok) {
     const body: { code?: string } = await response.json().catch(() => ({}))
     if (response.status === 401 || response.status === 403) resetCsrf()
+    if (response.status === 401 && body.code === 'unauthorized') window.dispatchEvent(new Event('companion:expired'))
     throw new ApiError(response.status, body.code ?? 'request_failed')
   }
   return response
@@ -75,6 +76,8 @@ export async function streamTurn(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
+  let turnId: string | undefined
+  let receivedText = false
   try {
     while (true) {
       const chunk = await reader.read()
@@ -89,10 +92,21 @@ export async function streamTurn(
         const event = lines.find(line => line.startsWith('event:'))?.slice(6).trim()
         const data = lines.filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
         if (!data) continue
-        const value: { text?: string; code?: string } = JSON.parse(data)
-        if (event === 'delta') onDelta(value.text ?? '')
-        if (event === 'error') throw new ApiError(502, value.code ?? 'stream_failed')
-        if (event === 'done') return
+        const value: { turnId?: string; text?: string; code?: string } | null = JSON.parse(data)
+        if (!value) throw new ApiError(502, 'stream_failed')
+        if (event === 'accepted') {
+          if (turnId || typeof value.turnId !== 'string' || !value.turnId) throw new ApiError(502, 'stream_failed')
+          turnId = value.turnId
+        } else if (event === 'delta') {
+          if (!turnId || typeof value.text !== 'string') throw new ApiError(502, 'stream_failed')
+          receivedText ||= value.text.length > 0
+          onDelta(value.text)
+        } else if (event === 'error') {
+          throw new ApiError(502, value.code ?? 'stream_failed')
+        } else if (event === 'done') {
+          if (!receivedText || value.turnId !== turnId) throw new ApiError(502, 'stream_failed')
+          return
+        }
       }
     }
     throw new ApiError(502, 'agent_disconnected')
@@ -118,6 +132,8 @@ const descriptions: Record<string, string> = {
   invalid_request: '请检查输入格式和长度。',
   forbidden: '会话验证已失效，请重试。',
   not_found: '这项内容已删除或无法访问。',
+  message_id_conflict: '此消息编号已用于另一条内容，请重新提交。',
+  memory_limit: '已保存 100 条记忆，请先整理后再添加。',
   duplicate_turn: '这条消息已提交，已刷新会话记录。',
   generation_in_progress: '上一条消息仍在生成。',
   rate_limited: '发送过于频繁，请稍后重试。',
@@ -130,6 +146,7 @@ const descriptions: Record<string, string> = {
 }
 
 export function errorText(error: unknown) {
+  if (error instanceof DOMException && error.name === 'AbortError') return '已停止接收，稍后可从历史记录查看本轮状态。'
   return error instanceof ApiError
     ? descriptions[error.code] ?? '这次请求没有完成，请稍后重试。'
     : '连接遇到问题，请稍后重试。'

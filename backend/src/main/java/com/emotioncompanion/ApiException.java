@@ -26,14 +26,25 @@ final class ApiException extends RuntimeException {
 
 @RestControllerAdvice
 class ApiErrors {
+    private final io.micrometer.core.instrument.MeterRegistry metrics;
+
+    ApiErrors(io.micrometer.core.instrument.MeterRegistry metrics) {
+        this.metrics = metrics;
+    }
     @ExceptionHandler(ApiException.class)
     ResponseEntity<Map<String, String>> error(ApiException exception) {
         Map<String, String> body = new LinkedHashMap<>();
         body.put("code", exception.code);
+        if (exception.status == 409) { metrics.counter("companion.conflicts", "code", exception.code).increment(); }
         if (exception.turnId != null) {
             body.put("turnId", exception.turnId);
         }
         return ResponseEntity.status(exception.status).body(body);
+    }
+
+    @ExceptionHandler(org.springframework.dao.DataAccessResourceFailureException.class)
+    ResponseEntity<Map<String, String>> unavailable() {
+        return ResponseEntity.status(503).body(Map.of("code", "storage_unavailable"));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

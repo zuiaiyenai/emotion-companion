@@ -13,6 +13,9 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
@@ -40,6 +43,8 @@ class AgentClient {
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             requireOk(response.statusCode());
             return checked(json.readValue(response.body(), AgentReply.class));
+        } catch (tools.jackson.core.JacksonException invalid) {
+            throw new ApiException(502, "agent_invalid_response");
         } catch (HttpTimeoutException exception) {
             throw new ApiException(504, "agent_timeout");
         } catch (InterruptedException exception) {
@@ -51,24 +56,37 @@ class AgentClient {
     }
 
     AgentReply stream(AgentInput input, DeltaSink sink) throws IOException, InterruptedException {
-        var response = http.send(request("/internal/chat/stream", "application/x-ndjson", Duration.ofSeconds(50), input),
-                HttpResponse.BodyHandlers.ofInputStream());
+        HttpResponse<InputStream> response;
+        try {
+            response = http.send(request("/internal/chat/stream", "application/x-ndjson", Duration.ofSeconds(50), input),
+                    HttpResponse.BodyHandlers.ofInputStream());
+        } catch (java.net.ConnectException unavailable) {
+            throw new ApiException(503, "agent_unavailable");
+        }
         try (InputStream body = response.body();
              BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
             requireOk(response.statusCode());
             String line;
-            int length = 0;
+            var received = new StringBuilder();
             while ((line = reader.readLine()) != null) {
                 AgentEvent event = json.readValue(line, AgentEvent.class);
+                if (event == null || event.type() == null) {
+                    throw new ApiException(502, "agent_invalid_response");
+                }
                 switch (event.type()) {
                     case "delta" -> {
-                        if (event.text() == null || (length += event.text().length()) > 12_000) {
+                        if (event.text() == null || (received.length() + event.text().length()) > 12_000) {
                             throw new ApiException(502, "agent_invalid_response");
                         }
-                        sink.accept(event.text());
+                        received.append(event.text());
                     }
                     case "done" -> {
-                        return checked(event.reply());
+                        AgentReply reply = checked(event.reply());
+                        if (!reply.text().contentEquals(received)) {
+                            throw new ApiException(502, "agent_invalid_response");
+                        }
+                        sink.accept(reply.text());
+                        return reply;
                     }
                     case "error" -> {
                         if ("agent_timeout".equals(event.code())) {
@@ -80,6 +98,8 @@ class AgentClient {
                 }
             }
             throw new ApiException(502, "agent_disconnected");
+        } catch (tools.jackson.core.JacksonException invalid) {
+            throw new ApiException(502, "agent_invalid_response");
         }
     }
 
@@ -88,6 +108,8 @@ class AgentClient {
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
                 .header("Accept", accept)
+                .header("X-Trace-Id", java.util.Objects.requireNonNullElseGet(org.slf4j.MDC.get("traceId"),
+                        () -> java.util.UUID.randomUUID().toString()))
                 .header("Authorization", "Bearer " + token)
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(input)))
                 .build();
@@ -102,16 +124,30 @@ class AgentClient {
         }
     }
 
+    private static final java.util.Set<String> KNOWLEDGE_URLS = java.util.Set.of(
+            "https://www.who.int/zh/news-room/questions-and-answers/item/stress",
+            "https://www.who.int/publications/i/item/9789240003927",
+            "https://www.nimh.nih.gov/health/topics/caring-for-your-mental-health");
+
+    private static final Pattern REFERENCE = Pattern.compile("\\[(S[0-9]+)\\]");
+    private static final Set<String> MODES = Set.of("chat", "listen", "clarify", "advice", "support");
+
     private static AgentReply checked(AgentReply reply) {
         if (reply == null || reply.text() == null || reply.text().isBlank() || reply.text().length() > 12_000
+                || reply.mode() == null || !MODES.contains(reply.mode())
                 || reply.sources() == null || reply.sources().size() > 3) {
             throw new ApiException(502, "agent_invalid_response");
         }
+        var registered = new HashSet<String>();
         for (Source source : reply.sources()) {
-            if (source.url() == null || !source.url().startsWith("https://")
-                    || source.title() == null || source.ref() == null) {
+            if (source == null || source.url() == null || !KNOWLEDGE_URLS.contains(source.url())
+                    || source.title() == null || source.title().isBlank() || source.ref() == null || !source.ref().matches("S[1-3]")
+                    || !registered.add(source.ref()) || !reply.text().contains("[" + source.ref() + "]")) {
                 throw new ApiException(502, "agent_invalid_response");
             }
+        }
+        if (REFERENCE.matcher(reply.text()).results().anyMatch(m -> !registered.contains(m.group(1)))) {
+            throw new ApiException(502, "agent_invalid_response");
         }
         return reply;
     }

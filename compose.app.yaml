@@ -1,0 +1,43 @@
+services:
+  agent:
+    build: ./agent
+    environment:
+      AGENT_TOKEN: ${AGENT_TOKEN:?Set AGENT_TOKEN}
+      AGENT_PROVIDER: ${AGENT_PROVIDER:-mock}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      RAG_ENABLED: ${RAG_ENABLED:-false}
+      KNOWLEDGE_READ_DSN: postgresql://companion_retriever:${KNOWLEDGE_PASSWORD}@postgres/emotion_companion
+    volumes:
+      - models:/app/.cache
+    depends_on:
+      postgres: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      COMPANION_BIND: 0.0.0.0
+      AGENT_URL: http://agent:8010
+      AGENT_TOKEN: ${AGENT_TOKEN:?Set AGENT_TOKEN}
+      DATABASE_URL: jdbc:postgresql://postgres/emotion_companion
+      POSTGRES_USER: ${COMPANION_RUNTIME_USER:-companion}
+      POSTGRES_PASSWORD: ${COMPANION_RUNTIME_PASSWORD:-${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}}
+      SPRING_FLYWAY_ENABLED: ${COMPANION_FLYWAY_ENABLED:-true}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+    depends_on:
+      agent: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      postgres: { condition: service_healthy }
+
+  web:
+    build: ./web
+    ports: ["127.0.0.1:${WEB_PORT:-5173}:80"]
+    depends_on: [backend]
+volumes:
+  models:

@@ -1,11 +1,17 @@
 name: Development checks
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [feat/emotion-companion-v1, main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    env:
+      COMPOSE_PROJECT_NAME: companion_ci_${{ github.run_id }}_${{ github.run_attempt }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -31,25 +37,103 @@ jobs:
             echo "::add-mask::$value"
             echo "$key=$value" >> "$GITHUB_ENV"
           done
+      - name: Start dedicated PostgreSQL and Redis for Java integration tests
+        run: docker compose up -d --wait --wait-timeout 90
       - name: Java tests and package
-        run: mvn --batch-mode --no-transfer-progress -f backend/pom.xml verify
+        env:
+          COMPANION_IT: 'true'
+        run: |
+          if curl -fsS --max-time 10 https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-parent/4.1.0/spring-boot-starter-parent-4.1.0.pom -o /dev/null; then
+            mvn -B -ntp -f backend/pom.xml clean verify
+          else
+            mvn -B -ntp -s infra/maven-central-mirror.xml -f backend/pom.xml clean verify
+          fi
       - name: Agent tests
         working-directory: agent
         run: |
           python -m pip install -r requirements-test.txt
           python -m pytest -q
+          python -m companion_agent.quality --provider mock --output ../.artifacts/quality.json
       - name: Vue type check and production build
         working-directory: web
         run: |
           npm ci
+          npm run lint
+          npm test
           npm run build
+          npx playwright install --with-deps chromium
       - name: HTTP smoke with PostgreSQL, pgvector, Redis and mock Agent
         env:
           AGENT_PROVIDER: mock
         run: |
           docker compose up -d --wait --wait-timeout 90
           python -m uvicorn companion_agent.main:app --app-dir agent --port 8010 > "$RUNNER_TEMP/agent.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/companion-agent.pid"
           java -jar backend/target/companion-backend-*.jar > "$RUNNER_TEMP/backend.log" 2>&1 &
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:8010/health -o /dev/null
           curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:8080/api/auth/csrf -o /dev/null
+          curl -fsS http://127.0.0.1:8080/actuator/health/readiness
           python scripts/smoke.py
+          python scripts/performance.py
+      - name: Native pgvector retrieval benchmark
+        working-directory: agent
+        run: |
+          python -m pip install -r requirements-rag.txt
+          export KNOWLEDGE_READ_DSN="postgresql://companion_retriever:$KNOWLEDGE_PASSWORD@127.0.0.1:55432/emotion_companion"
+          KNOWLEDGE_WRITE_DSN="postgresql://companion:$POSTGRES_PASSWORD@127.0.0.1:55432/emotion_companion" python -m companion_agent.seed_knowledge
+          python -m companion_agent.evaluate --output ../.artifacts/rag.json
+          export KNOWLEDGE_MIN_SIMILARITY=$(python -c "import json;print(json.load(open('../.artifacts/rag.json'))['threshold'])")
+          RAG_ENABLED=true python -m uvicorn companion_agent.main:app --port 8011 > "$RUNNER_TEMP/rag-agent.log" 2>&1 &
+          BACKEND_PORT=8081 AGENT_URL=http://127.0.0.1:8011 java -jar ../backend/target/companion-backend-*.jar > "$RUNNER_TEMP/rag-backend.log" 2>&1 &
+          curl -fsS --retry 35 --retry-all-errors --retry-delay 2 http://127.0.0.1:8081/health -o /dev/null
+          python ../scripts/smoke.py --rag --base http://127.0.0.1:8081
+      - name: Browser journey with seeded knowledge and memory updates
+        run: |
+          BACKEND_URL=http://127.0.0.1:8081 npm --prefix web run dev > "$RUNNER_TEMP/web.log" 2>&1 &
+          curl -fsS --retry 15 --retry-all-errors --retry-delay 1 http://127.0.0.1:5173 -o /dev/null
+          # Account registration is rate-limited per address across the preceding smoke runs.
+          ttl=$(docker compose exec -T redis redis-cli TTL companion:rate:register:127.0.0.1)
+          if (( ttl >= 0 )); then sleep "$((ttl + 1))"; fi
+          npm --prefix web run e2e
+      - name: Isolated backup and dependency recovery
+        run: |
+          ttl=$(docker compose exec -T redis redis-cli TTL companion:rate:register:127.0.0.1)
+          if (( ttl >= 0 )); then sleep "$((ttl + 1))"; fi
+          python scripts/ci_faults.py
+          bash scripts/ci-recovery.sh
+      - name: Cold start packaged stack on a separate frontend port
+        env:
+          WEB_PORT: 5191
+        run: |
+          docker compose -f compose.yaml -f compose.app.yaml up -d --build --wait --wait-timeout 180
+          curl -fsS --retry 45 --retry-all-errors --retry-delay 2 --max-time 3 http://127.0.0.1:5191/api/auth/csrf -o /dev/null
+          curl -fsS http://127.0.0.1:5191 | grep -q '伴语'
+          python scripts/smoke.py --base http://127.0.0.1:5191
+      - name: Verify migration and application credentials can be separated
+        env:
+          WEB_PORT: 5191
+          COMPANION_RUNTIME_USER: companion_ci_runtime
+          COMPANION_FLYWAY_ENABLED: 'false'
+        run: |
+          export COMPANION_RUNTIME_PASSWORD=$(openssl rand -hex 32)
+          echo "::add-mask::$COMPANION_RUNTIME_PASSWORD"
+          stack=(docker compose -f compose.yaml -f compose.app.yaml)
+          "${stack[@]}" exec -T -e COMPANION_RUNTIME_PASSWORD postgres psql -X -U companion -d emotion_companion -v runtime_user="$COMPANION_RUNTIME_USER" < infra/provision-runtime.sql
+          "${stack[@]}" up -d --no-deps backend
+          "${stack[@]}" restart web
+          curl -fsS --retry 40 --retry-all-errors --retry-delay 1 --max-time 3 http://127.0.0.1:5191/api/auth/csrf -o /dev/null
+          python scripts/smoke.py --base http://127.0.0.1:5191
+          result=$(docker compose exec -T postgres psql -XAt -U companion -d emotion_companion -c "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole AND NOT has_table_privilege(rolname, 'knowledge.card', 'UPDATE') AND EXISTS (SELECT 1 FROM pg_stat_activity WHERE usename = 'companion_ci_runtime') FROM pg_roles WHERE rolname='companion_ci_runtime'")
+          test "$result" = t
+      - name: Archive synthetic benchmark and browser screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-evidence
+          include-hidden-files: true
+          path: |
+            .artifacts/performance.json
+            backend/target/site/jacoco/jacoco.csv
+            .artifacts/rag.json
+            .artifacts/quality.json
+            .artifacts/browser/**/*.png

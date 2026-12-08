@@ -22,7 +22,9 @@ class ChatStreaming {
     private final AgentClient agent;
     private final ThreadPoolExecutor executor;
 
-    ChatStreaming(ChatStore store, AgentClient agent, ThreadPoolExecutor executor) {
+    ChatStreaming(ChatStore store, AgentClient agent, ThreadPoolExecutor executor,
+                  io.micrometer.core.instrument.MeterRegistry metrics) {
+        metrics.gauge("companion.chat.workers.active", executor, ThreadPoolExecutor::getActiveCount);
         this.store = store;
         this.agent = agent;
         this.executor = executor;
@@ -30,9 +32,12 @@ class ChatStreaming {
 
     SseEmitter start(Domain.BeginTurn turn) {
         SseEmitter emitter = new SseEmitter(60_000L);
+        String traceId = org.slf4j.MDC.get("traceId");
         FutureTask<Void> worker = new FutureTask<>(() -> {
-            send(turn, emitter);
-            return null;
+            try (var ignored = org.slf4j.MDC.putCloseable("traceId", traceId)) {
+                send(turn, emitter);
+                return null;
+            }
         });
         emitter.onTimeout(() -> {
             if (worker.cancel(true)) {
@@ -53,7 +58,7 @@ class ChatStreaming {
         return emitter;
     }
 
-    private void send(Domain.BeginTurn turn, SseEmitter emitter) {
+    void send(Domain.BeginTurn turn, SseEmitter emitter) {
         try {
             emitter.send(SseEmitter.event().name("accepted").data(Map.of("turnId", turn.id())));
             Domain.AgentReply reply = agent.stream(turn.input(), text ->

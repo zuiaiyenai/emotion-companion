@@ -2,6 +2,8 @@ import asyncio
 import json
 import logging
 import os
+import time
+import uuid
 from hmac import compare_digest
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -27,9 +29,26 @@ def create_app(workflow: Workflow | None = None) -> FastAPI:
         retriever = PgVectorRetriever() if os.getenv("RAG_ENABLED", "false").lower() == "true" else None
         workflow = Workflow(QwenModel() if provider == "qwen" else MockModel(), retriever)
 
+    @app.middleware("http")
+    async def observe(request, call_next):
+        try:
+            trace_id = str(uuid.UUID(request.headers.get("X-Trace-Id", "")))
+        except ValueError:
+            trace_id = str(uuid.uuid4())
+        start = time.monotonic()
+        response = await call_next(request)
+        response.headers["X-Trace-Id"] = trace_id
+        logger.info("agent_headers trace=%s status=%s ms=%d", trace_id, response.status_code,
+                    (time.monotonic() - start) * 1000)
+        return response
+
     def authenticate(authorization: str = Header(default="")) -> None:
         if not compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             raise HTTPException(status_code=401, detail="Unauthorized")
+
+    @app.get("/internal/metrics", dependencies=[Depends(authenticate)])
+    async def metrics() -> dict:
+        return {"provider": type(workflow.model).__name__, "counts": dict(workflow.metrics)}
 
     @app.get("/health")
     async def health() -> dict:
