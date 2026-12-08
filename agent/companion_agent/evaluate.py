@@ -103,7 +103,8 @@ async def run(output):
     report = dict(threshold=retriever.minimum, scope_margin=retriever.margin,
                   warmup_ms=round((time.perf_counter()-started)*1000, 2), legacy={}, floor_only={})
     for key, name in (("fixed", "evaluation.json"), ("blind", "blind.json"),
-                      ("independent", "independent_v1.json"), ("v11", "test_v11.json")):
+                      ("independent", "independent_v1.json"), ("v11", "test_v11.json"),
+                      ("confirmation", "confirmation_v11.json")):
         rows = await collect(retriever, name)
         report[key] = metrics(rows, retriever.minimum, retriever.margin)
         report["floor_only"][key] = metrics(rows, retriever.minimum, None)
@@ -111,6 +112,7 @@ async def run(output):
         report[key + "_rows"] = rows
         print(key, json.dumps(report[key]))
     report["workflow"] = await workflow_evaluation(retriever, report["v11_rows"])
+    report["confirmation_workflow"] = await workflow_evaluation(retriever, report["confirmation_rows"])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     held = report["v11"]

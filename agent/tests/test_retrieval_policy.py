@@ -1,9 +1,11 @@
 import asyncio
+import json
 
 import pytest
 
 from companion_agent.knowledge import Card, PgVectorRetriever
 from companion_agent.model import MockModel
+from companion_agent.seed_knowledge import ROOT, read_cards
 from companion_agent.schema import ChatInput
 from companion_agent.workflow import Workflow, retrieval_query
 
@@ -37,3 +39,10 @@ def test_casual_question_and_vent_do_not_request_a_search(text, intent):
     assessment = asyncio.run(MockModel().classify(ChatInput(text=text)))
     assert assessment.intent == intent
     assert Workflow(MockModel(), None).next_node({"assessment": assessment}) == "reply"
+
+
+def test_each_registered_card_has_one_nonempty_applicability_description():
+    scopes = json.loads((ROOT / "knowledge/applicability.json").read_text(encoding="utf-8"))
+    cards = read_cards(ROOT / "knowledge/cards.md")
+    assert set(scopes) == {card[0] for card in cards}
+    assert all(description.strip() for description in scopes.values())

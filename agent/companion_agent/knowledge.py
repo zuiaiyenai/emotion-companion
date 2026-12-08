@@ -1,5 +1,6 @@
 import asyncio
 import os
+import json
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -58,18 +59,23 @@ class PgVectorRetriever:
         )
 
     @cached_property
-    def other_vectors(self):
-        return list(self.model.passage_embed(OTHER_TASKS))
+    def scope_embeddings(self):
+        path = Path(__file__).resolve().parent.parent / "knowledge" / "applicability.json"
+        uses = json.loads(path.read_text(encoding="utf-8"))
+        vectors = list(self.model.passage_embed([*OTHER_TASKS, *uses.values()]))
+        return vectors[:len(OTHER_TASKS)], dict(zip(uses, vectors[len(OTHER_TASKS):], strict=True))
 
-    def encode(self, query: str) -> tuple[str, float]:
+    def encode(self, query: str) -> tuple[str, float, dict[str, float]]:
         embedding = next(iter(self.model.query_embed(query)))
-        other = max(float(embedding @ prototype) for prototype in self.other_vectors)
-        return vector_literal(embedding), other
+        outside, uses = self.scope_embeddings
+        other = max(float(embedding @ prototype) for prototype in outside)
+        applicability = {card: float(embedding @ prototype) for card, prototype in uses.items()}
+        return vector_literal(embedding), other, applicability
 
     async def candidates(self, query: str) -> tuple[list[Card], float]:
         async with self.embedding_lock:
-            vector, other = await asyncio.to_thread(self.encode, query)
-        return await asyncio.to_thread(self.find_cards, vector), other
+            vector, other, applicability = await asyncio.to_thread(self.encode, query)
+        return await asyncio.to_thread(self.find_cards, vector, applicability), other
 
     async def search(self, query: str) -> list[Card]:
         cards, other = await self.candidates(query)
@@ -77,16 +83,29 @@ class PgVectorRetriever:
             return []
         return [card for card in cards if card.similarity >= self.minimum]
 
-    def find_cards(self, vector: str) -> list[Card]:
+    def find_cards(self, vector: str, applicability: dict[str, float] | None = None) -> list[Card]:
         with psycopg.connect(self.dsn, connect_timeout=3, row_factory=dict_row) as db:
             with db.cursor() as cursor:
                 cursor.execute("SET TRANSACTION READ ONLY")
                 cursor.execute("SET LOCAL statement_timeout = '3500ms'")
-                cursor.execute(
-                    """SELECT id, title, body, source_url, 1 - (embedding <=> %s::vector) AS similarity
-                       FROM knowledge.card ORDER BY embedding <=> %s::vector, id LIMIT 3""",
-                    (vector, vector),
-                )
+                if applicability is None:
+                    # Original body-only ranking for the paired V1.0 benchmark.
+                    cursor.execute(
+                        """SELECT id, title, body, source_url, 1 - (embedding <=> %s::vector) AS similarity
+                           FROM knowledge.card ORDER BY embedding <=> %s::vector, id LIMIT 3""",
+                        (vector, vector),
+                    )
+                else:
+                    cursor.execute(
+                        """WITH scores AS (
+                               SELECT id, title, body, source_url, 1 - (embedding <=> %s::vector) AS content,
+                                      (%s::jsonb ->> id)::float8 AS applicability FROM knowledge.card
+                           )
+                           SELECT id, title, body, source_url,
+                                  greatest(content, (content + applicability) / 2) AS similarity
+                           FROM scores ORDER BY similarity DESC, id LIMIT 3""",
+                        (vector, json.dumps(applicability)),
+                    )
                 return [Card(**row) for row in cursor.fetchall()]
 
 def vector_literal(values) -> str:
