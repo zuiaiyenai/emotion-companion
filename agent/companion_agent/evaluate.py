@@ -122,4 +122,3 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", type=Path, required=True)
     raise SystemExit(0 if asyncio.run(run(parser.parse_args().output)) else 1)
-
