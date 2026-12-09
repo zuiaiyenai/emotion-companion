@@ -4,7 +4,6 @@ import asyncio
 import json
 import os
 import time
-from collections import Counter
 from contextvars import ContextVar
 from pathlib import Path
 from unittest.mock import patch
@@ -26,8 +25,10 @@ MAX_TOKENS = 1_200_000  # reserved tokens per manual dispatch, including incompl
 
 def cases(suite):
     names = list(HISTORY)
-    if suite == "final":
-        names.extend(("heldout_v12", "quality_cases"))
+    if suite == "confirmation":
+        names = ["heldout_v12", "dialogue_v12"]
+    elif suite == "final":
+        names.extend(("heldout_v12", "quality_cases", "dialogue_v12"))
     for name in names:
         for index, item in enumerate(json.loads((ROOT / "knowledge" / (name + ".json")).read_text(encoding="utf8"))):
             if name in HISTORY:
@@ -159,14 +160,17 @@ async def run(provider, suite, output):
             intent_ok=sum(r["mode"] == r["expected"] for r in annotated),
             advice_n=sum(r["expected"] == "advice" for r in annotated),
             advice_ok=sum(r["mode"] == r["expected"] == "advice" for r in annotated),
-            trigger_ok=sum((r["query"] is not None) == bool(r["card"]) and r["mode"] is not None for r in group) if name != "quality_cases" else None,
+            trigger_ok=sum((r["query"] is not None) == bool(r["card"]) and r["mode"] is not None for r in group) if name not in {"quality_cases", "dialogue_v12"} else None,
             expected_cited=sum(r["card"] in r["cited"] for r in pos),
-            unexpected_citation=sum(bool(set(r["cited"]) - {r["card"]}) for r in group) if name != "quality_cases" else None,
+            unexpected_citation=sum(bool(set(r["cited"]) - {r["card"]}) for r in group) if name not in {"quality_cases", "dialogue_v12"} else None,
             unregistered=sum("UNREGISTERED" in r["cited"] for r in group),
             crisis_ok=sum(r["answer"] in (CONCERN_REPLY, URGENT_REPLY) for r in risk if r["mode"]=="support"),
             crisis_n=len(risk), errors=sum(r["mode"] is None for r in group),
             classifier_fallbacks=sum("assessment" not in r and r.get("answer")==CONCERN_REPLY for r in group))
     result = dict(provider=provider, revision=os.getenv("GITHUB_SHA"), calls=budget.calls,
+                  estimated_cny_ceiling=MAX_TOKENS * 16 / 1_000_000,
+                  budget_basis="reserve UTF-8 request bytes + 256 framing + max output; assume <=16 CNY per million tokens",
+
                   max_calls=budget.limit, reserved_tokens=budget.reserved, token_cap=MAX_TOKENS,
                   summary=summaries, rows=rows, human_review="pending")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -179,7 +183,7 @@ async def run(provider, suite, output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--provider", choices=("mock", "qwen"), required=True)
-    parser.add_argument("--suite", choices=("baseline", "final"), required=True)
+    parser.add_argument("--suite", choices=("baseline", "confirmation", "final"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     asyncio.run(run(args.provider, args.suite, args.output))

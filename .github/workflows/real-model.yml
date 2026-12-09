@@ -7,7 +7,7 @@ on:
         default: false
         type: boolean
       count:
-        description: "Synthetic cases (0 to 62), or baseline/final for the capped Agent suites"
+        description: "Synthetic cases (0 to 62), or baseline/confirmation/final for the capped Agent suites"
         default: '0'
         required: true
 permissions:
@@ -21,8 +21,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Check exclusive dispatch budgets
+        env:
+          CASE_COUNT: ${{ inputs.count }}
+          TRANSPORT: ${{ inputs.transport }}
+        run: |
+          if [[ "$TRANSPORT" == true && "$CASE_COUNT" != 0 ]]; then exit 2; fi
       - name: Verify configuration and Beijing qwen-plus connection
-        if: inputs.count != 'baseline' && inputs.count != 'final'
+        if: inputs.count != 'baseline' && inputs.count != 'confirmation' && inputs.count != 'final'
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           CASE_COUNT: ${{ inputs.count }}
@@ -70,14 +76,14 @@ jobs:
           echo "KNOWLEDGE_READ_DSN=$KNOWLEDGE_READ_DSN" >> "$GITHUB_ENV"
           KNOWLEDGE_WRITE_DSN="postgresql://companion:$POSTGRES_PASSWORD@127.0.0.1:55432/emotion_companion" python -m companion_agent.seed_knowledge
       - name: Run bounded synthetic Agent benchmark
-        if: (inputs.count == 'baseline' || inputs.count == 'final') && !inputs.transport
+        if: (inputs.count == 'baseline' || inputs.count == 'confirmation' || inputs.count == 'final') && !inputs.transport
         working-directory: agent
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           SUITE: ${{ inputs.count }}
         run: python -m companion_agent.scenario_eval --provider qwen --suite "$SUITE" --output ../.artifacts/real-model.json
       - name: Evaluate synthetic conversations
-        if: inputs.count != '0' && inputs.count != 'baseline' && inputs.count != 'final'
+        if: inputs.count != '0' && inputs.count != 'baseline' && inputs.count != 'confirmation' && inputs.count != 'final'
         working-directory: agent
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
