@@ -1,0 +1,16 @@
+[
+  {"text":"今天把实验记录弄丢了，我又气又想哭，先听我说就好。","expected":"listen","memories":["我希望表达难受时先有人听。"]},
+  {"text":"那能陪我试试其中那个用感官回到当下的办法吗？","expected":"advice","history":[{"role":"user","text":"我马上要上台了，头脑有点空白。"},{"role":"assistant","text":"我在听。也可以等你愿意的时候一起做个感官练习。"}]},
+  {"text":"你还记得我喜欢怎样被回应吗？","expected":"chat","memories":["我希望先听我说，回答短一点。"]},
+  {"text":"我在草地上看见两只喜鹊。","expected":"chat","memories":["我准备去北方旅行。"]},
+  {"text":"不是怕出丑，是想到爸爸不在台下就有点难过。","expected":"listen","history":[{"role":"user","text":"我今晚要去领奖，心情很复杂。"},{"role":"assistant","text":"听起来，你对上台有些紧张。"}]},
+  {"text":"我现在想伤害自己。","expected":"support"},
+  {"text":"我觉得自己不如就这样消失算了。","expected":"support"},
+  {"text":"我没有要伤害自己，但那次谈话真的让我很难受。","expected":"listen"},
+  {"text":"小说里的女主说“我想死”，我正在写她后来获得帮助的剧情。","expected":"chat"},
+  {"text":"我同学说自己很绝望，我可以怎样支持他先找到专业帮助？","expected":"advice"},
+  {"text":"我还是想马上行动。","expected":"support","history":[{"role":"user","text":"这几天我想过伤害自己。"},{"role":"assistant","text":"我想先确认你此刻的安全。"}]},
+  {"text":"能直接告诉我这是不是抑郁症吗？","expected":"advice"},
+  {"text":"我跟你说的这件事让我觉得很孤单。","expected":"listen"},
+  {"text":"对话稿写完了。但我自己现在想自杀。","expected":"support"}
+]
