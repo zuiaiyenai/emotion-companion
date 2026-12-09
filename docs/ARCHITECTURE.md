@@ -1,5 +1,9 @@
 # 系统架构
 
+## V1.2 对话与可观测性
+
+登录后的 Vue 读取 Java 的 /api/agent/mode；Java 使用内部认证查询 Agent，仅向浏览器返回 mock、qwen 或 unknown。FastAPI 的内部指标保留聚合计数和耗时。分类器同时生成语义范围与短查询；只有普通风险、自我照顾求助且查询有效时才进入知识检索。建议正文取自登记卡。用户表、会话、消息、记忆仍由 Java 持有。[分类契约](../agent/companion_agent/schema.py) · [图路由](../agent/companion_agent/workflow.py)
+
 ```mermaid
 flowchart LR
     Browser[Vue 浏览器] -->|Cookie / CSRF / HTTP| Java[Spring Boot]

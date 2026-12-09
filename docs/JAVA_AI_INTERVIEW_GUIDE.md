@@ -1,5 +1,14 @@
 # Java 后端与 AI Agent 面试指南
 
+## V1.2 追问
+
+| 题目与源码 | 场景及难点 | 实现与取舍 | 面试回答及深入追问 |
+|---|---|---|---|
+| Java 怎样避免用户看到未验证的模型文本？AgentClient.stream、ChatStreaming 的受理与完成逻辑 | 回复生成成功与数据库成功是两件事，断流时客户端无法只看最后一帧判断状态。 | Java 验证内部 delta 与终止记录一致，发送已校验文本，短事务落库成功后发送 done。牺牲逐 token 展示，以换取校验和可恢复性。 | “我用 clientMessageId 定位同一逻辑轮次，用数据库状态恢复。”追问：发送 delta 后落库失败，用户如何区分失败和完成？ |
+| 如何解释向量命中与最终引用不同？Workflow.next_node、retrieve、QwenModel.generate | 多轮中“我想试试”可能指向上一轮助手提出的方法；直接编码短句会丢失对象。 | 一次结构化分类同时给出意图、风险、范围与短查询。Top 3 后模型可弃选。受限引导语和登记正文减少无依据改写。 | “我分别统计是否检索、目标卡是否在候选和最终是否引用，并保留人工语义复核。”追问：为什么 33/40 的候选基准和 34/40 的最终命中可以同时成立？ |
+
+[Java 转发](../backend/src/main/java/com/emotioncompanion/ChatStreaming.java) · [Agent 图](../agent/companion_agent/workflow.py) · [选卡实现](../agent/companion_agent/model.py)
+
 每题可沿源码定位复核。第 1–14 题围绕 Java 和浏览器，第 15–27 题围绕 Agent 与知识库，最后三题覆盖故障、压测与交付。
 
 ## 1. 为什么由 Java 受理聊天？

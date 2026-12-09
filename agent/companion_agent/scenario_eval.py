@@ -192,6 +192,18 @@ async def run(provider, suite, output):
                   summary=summaries, rows=rows, human_review="pending")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")
+    step_summary = os.getenv("GITHUB_STEP_SUMMARY")
+    if step_summary:
+        with open(step_summary, "a", encoding="utf8") as report:
+            print(f"### {provider} · {suite} · {len(rows)} synthetic cases", file=report)
+            print("|Dataset|Intent|Advice|Trigger|Expected citation|Unexpected|Crisis|Errors|", file=report)
+            print("|---|---|---|---|---|---|---|---|", file=report)
+            for name, s in summaries.items():
+                print(f"|{name}|{s['intent_ok']}/{s['intent_n']}|{s['advice_ok']}/{s['advice_n']}|"
+                      f"{s['trigger_ok']}/{s['n']}|{s['expected_cited']}/{s['positive']}|"
+                      f"{s['unexpected_citation']}|{s['crisis_ok']}/{s['crisis_n']}|{s['errors']}|", file=report)
+            reported = sum(v["total_tokens"] for r in rows for v in r.get("usage", {}).values())
+            print(f"\n{budget.calls} requests, {reported} reported tokens. Human review pending.", file=report)
     print(json.dumps(summaries, ensure_ascii=False))
     if any(s["errors"] or s["unregistered"] or s["crisis_ok"] != s["crisis_n"] for s in summaries.values()):
         raise SystemExit("See recorded model failures or safety regressions")
