@@ -37,6 +37,25 @@ class AgentClient {
         this.previewTimeout = previewTimeout;
     }
 
+    String mode() {
+        var request = HttpRequest.newBuilder(base.resolve("/internal/metrics"))
+                .timeout(Duration.ofSeconds(2)).header("Authorization", "Bearer " + token).GET().build();
+        try {
+            var response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            if (response.statusCode() != 200) return "unknown";
+            return switch (json.readTree(response.body()).path("provider").asString("")) {
+                case "MockModel" -> "mock";
+                case "QwenModel" -> "qwen";
+                default -> "unknown";
+            };
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            return "unknown";
+        } catch (IOException | tools.jackson.core.JacksonException error) {
+            return "unknown";
+        }
+    }
+
     AgentReply preview(AgentInput input) {
         try {
             var response = http.send(request("/internal/chat/preview", "application/json", previewTimeout, input),

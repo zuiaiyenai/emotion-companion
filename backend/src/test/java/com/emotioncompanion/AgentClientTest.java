@@ -16,6 +16,26 @@ import tools.jackson.databind.json.JsonMapper;
 class AgentClientTest {
     private static final AgentInput INPUT = new AgentInput("你好", List.of(), List.of());
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"MockModel,mock", "QwenModel,qwen", "Other,unknown"})
+    void exposesOnlyRecognizedProviderModes(String provider, String mode) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/metrics", exchange -> {
+            try (exchange) {
+                byte[] data = ("{\"provider\":\"" + provider + "\"}").getBytes(StandardCharsets.UTF_8);
+                boolean authorized = "Bearer test".equals(exchange.getRequestHeaders().getFirst("Authorization"));
+                exchange.sendResponseHeaders(authorized ? 200 : 401, data.length);
+                exchange.getResponseBody().write(data);
+            }
+        });
+        server.start();
+        try {
+            assertEquals(mode, client(server.getAddress().getPort(), Duration.ofSeconds(2)).mode());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test
     void earlyEndIsReportedEvenAfterAnInitialDelta() throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);

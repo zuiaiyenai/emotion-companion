@@ -24,6 +24,7 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await page.getByLabel('用户名').fill(username)
   await page.getByLabel('密码').fill(password)
   await page.getByRole('button',{name:'注册并登录'}).click()
+  await expect(page.getByText('模拟模型（Mock）', { exact: false })).toBeVisible()
   const draft = '午后下楼看见一只晒太阳的小猫'
   let rejectedId = ''
   // The backend's real saturation response is covered by the HTTP integration

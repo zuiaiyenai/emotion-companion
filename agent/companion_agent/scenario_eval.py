@@ -43,6 +43,7 @@ class Budget:
     def __init__(self, limit):
         self.calls = self.reserved = 0
         self.limit = limit
+        self.peak_reserved = 0
 
     async def before_post(self, request):
         if request.url.host != "dashscope.aliyuncs.com" or request.method != "POST":
@@ -57,7 +58,23 @@ class Budget:
             raise RuntimeError("synthetic evaluation budget exhausted")
         self.calls += 1
         self.reserved += reserve
+        self.peak_reserved = max(self.peak_reserved, self.reserved)
+        request.extensions["eval_reserve"] = reserve
         TRACE.get()["calls"] += 1
+
+
+    async def after_response(self, response):
+        # Streaming and failed requests keep the full reservation. Settle only exact provider usage.
+        if response.status_code != 200 or "application/json" not in response.headers.get("content-type", ""):
+            return
+        await response.aread()
+        try:
+            tokens = response.json()["usage"]["total_tokens"]
+        except (ValueError, KeyError, TypeError):
+            return
+        reserved = response.request.extensions["eval_reserve"]
+        if type(tokens) is int and 0 < tokens <= reserved:
+            self.reserved -= reserved - tokens
 
 
 class ObservedModel:
@@ -109,7 +126,7 @@ async def run(provider, suite, output):
     retriever = PgVectorRetriever()
     await retriever.candidates("预热检索")
     limit = asyncio.Semaphore(3)
-    async with httpx.AsyncClient(event_hooks={"request": [budget.before_post]}) as http:
+    async with httpx.AsyncClient(event_hooks={"request": [budget.before_post], "response": [budget.after_response]}) as http:
         if provider == "qwen":
             # Preserve production prompts, model and message handling, disable SDK retries for this metered run.
             def chat(**kwargs):
@@ -171,7 +188,7 @@ async def run(provider, suite, output):
                   estimated_cny_ceiling=MAX_TOKENS * 16 / 1_000_000,
                   budget_basis="reserve UTF-8 request bytes + 256 framing + max output; assume <=16 CNY per million tokens",
 
-                  max_calls=budget.limit, reserved_tokens=budget.reserved, token_cap=MAX_TOKENS,
+                  max_calls=budget.limit, reserved_tokens=budget.reserved, peak_reserved_tokens=budget.peak_reserved, token_cap=MAX_TOKENS,
                   summary=summaries, rows=rows, human_review="pending")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf8")

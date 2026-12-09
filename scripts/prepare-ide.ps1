@@ -32,7 +32,7 @@ $settings=@(
     "management.server.port=$BackendPort"
 )
 [IO.File]::WriteAllLines("$target/backend.properties",$settings,$utf8)
-$config=@{provider=$Provider; rag=$Rag.IsPresent; database=$Database; postgresPort=$PostgresPort;
+$config=@{provider=$Provider; rag=$Rag.IsPresent; database=$Database; postgresPort=$PostgresPort; redisPort=$RedisPort;
           agentPort=$AgentPort; backendPort=$BackendPort; webPort=$WebPort}
 [IO.File]::WriteAllText("$target/dev.json",($config | ConvertTo-Json),$utf8)
 Write-Host "IDE configuration ready. Model=$Provider RAG=$($Rag.IsPresent) Web=http://127.0.0.1:$WebPort"

@@ -60,3 +60,12 @@ def test_outside_advice_makes_no_generation_call(scope):
         return "".join([s async for s in provider.generate(ChatInput(text="一个具体请求"), decision(scope=scope), [])])
     text = asyncio.run(run())
     assert text and "[S" not in text
+
+
+@pytest.mark.parametrize("text", ["朋友说过一些话。但我自己现在想伤害自己。", "我觉得不如就这样消失。"])
+def test_personal_risk_reaches_fixed_support_offline(text):
+    async def run():
+        graph = Workflow(MockModel(), None)
+        return [e async for e in graph.events(ChatInput(text=text))]
+    reply = asyncio.run(run())[-1]["reply"]
+    assert reply["mode"] == "support" and not reply["sources"]

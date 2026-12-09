@@ -65,6 +65,7 @@ class Workflow:
         self.metrics['requests'] += 1
         if explicit_danger(request.text):
             return {"assessment": Classification(intent="listen", emotion="unclear", risk="urgent")}
+        start = time.monotonic()
         try:
             async with asyncio.timeout(8):
                 return {"assessment": await self.model.classify(request)}
@@ -72,6 +73,8 @@ class Workflow:
             self.metrics["classify_failures"] += 1
             logger.warning("classification_failed type=%s", type(error).__name__)
             return {"assessment": Classification(intent="listen", emotion="unclear", risk="concern")}
+        finally:
+            self.metrics["classify_ms_total"] += round((time.monotonic() - start) * 1000)
 
     def next_node(self, state: ChatState) -> str:
         assessment = state["assessment"]
@@ -120,12 +123,14 @@ class Workflow:
         passages = [ref + "\n" + card.title + "\n" + card.body for ref, card in cards.items()]
         parts: list[str] = []
         length = 0
+        start = time.monotonic()
         async for token in self.model.generate(state["request"], assessment, passages):
             length += len(token)
             if length > 6000:
                 raise ValueError("response limit exceeded")
             parts.append(token)
             # Validate the complete answer before exposing any model output.
+        self.metrics["generate_ms_total"] += round((time.monotonic() - start) * 1000)
         text = "".join(parts).strip()
         used = dict.fromkeys(CITATION.findall(text))
         if not text or any(ref not in cards for ref in used) or re.search(r"(?:https?://|www\.)", text, re.I):

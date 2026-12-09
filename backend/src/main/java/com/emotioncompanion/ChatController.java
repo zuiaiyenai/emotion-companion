@@ -30,6 +30,11 @@ class ChatController {
         return Map.of("status", "ok");
     }
 
+    @GetMapping("/api/agent/mode")
+    Map<String, String> agentMode() {
+        return Map.of("mode", agent.mode());
+    }
+
     @GetMapping("/api/conversations")
     List<Conversation> conversations(Principal principal) {
         return store.conversations(principal.getName());
