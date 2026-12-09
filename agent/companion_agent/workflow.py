@@ -88,7 +88,13 @@ class Workflow:
             return {"cards": []}
         request = state["request"]
         previous_user = next((item.text for item in reversed(request.history) if item.role == "user"), None)
-        query = retrieval_query(request.text, previous_user)
+        assessment = state["assessment"]
+        if isinstance(assessment, SemanticAssessment):
+            query = public_need(assessment.need)
+        else:
+            query = public_need(retrieval_query(request.text, previous_user)[:96])
+        if not query:
+            return {"cards": []}
         start = time.monotonic()
         self.metrics['searches'] += 1
         try:

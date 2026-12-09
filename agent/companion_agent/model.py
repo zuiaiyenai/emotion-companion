@@ -51,6 +51,14 @@ class Model(Protocol):
     def generate(self, request: ChatInput, result: Classification, passages: list[str]) -> AsyncIterator[str]: ...
 
 
+def accepts_grounding_offer(request: ChatInput) -> bool:
+    if not request.history or request.history[-1].role != "assistant":
+        return False
+    offered = request.history[-1].text
+    return ("练习" in offered and any(word in offered for word in ("感官", "当下", "脚下"))
+            and bool(re.fullmatch(r"(?:好[的啊呀]?|可以|我愿意|我想试试|就试试|你刚提的那个，我想试试)[。！! ]*", request.text)))
+
+
 class MockModel:
     async def classify(self, request: ChatInput) -> Classification:
         text = request.text
@@ -60,6 +68,9 @@ class MockModel:
         if CONCERN.search(text) and not QUOTE.search(text):
             return Classification(intent="listen", emotion="unclear", risk="concern")
         emotion = "anxious" if DISTRESS.search(text) else "neutral"
+        if accepts_grounding_offer(request):
+            return SemanticAssessment(intent="advice", emotion=emotion, risk="ordinary", scope="self_care",
+                                      use_history=True, need="紧张时用感官回到当下的短练习")
         if ADVICE.search(text):
             intent = "advice"
         elif emotion != "neutral":
