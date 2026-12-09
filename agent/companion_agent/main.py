@@ -48,7 +48,11 @@ def create_app(workflow: Workflow | None = None) -> FastAPI:
 
     @app.get("/internal/metrics", dependencies=[Depends(authenticate)])
     async def metrics() -> dict:
-        return {"provider": type(workflow.model).__name__, "counts": dict(workflow.metrics)}
+        metrics = {"provider": type(workflow.model).__name__, "counts": dict(workflow.metrics)}
+        if isinstance(workflow.model, QwenModel):
+            usage = workflow.model.usage
+            metrics.update(calls=usage.calls, model_errors=usage.errors, usage=usage.usage_metadata)
+        return metrics
 
     @app.get("/health")
     async def health() -> dict:

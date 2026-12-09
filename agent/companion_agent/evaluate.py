@@ -36,7 +36,13 @@ def summarize(rows, threshold):
 
 async def collect(retriever, filename):
     rows = []
-    for query, expected in json.loads((ROOT / "knowledge" / filename).read_text(encoding="utf-8")):
+    for item in json.loads((ROOT / "knowledge" / filename).read_text(encoding="utf-8")):
+        if isinstance(item, dict):
+            prior = next((m["text"] for m in reversed(item.get("history", [])) if m["role"] == "user"), None)
+            query = [prior, item["text"]] if prior else item["text"]
+            expected = item["card"]
+        else:
+            query, expected = item
         text = retrieval_query(query[1], query[0]) if isinstance(query, list) else query
         started = time.perf_counter()
         cards, other = await retriever.candidates(text)
@@ -104,7 +110,7 @@ async def run(output):
                   warmup_ms=round((time.perf_counter()-started)*1000, 2), legacy={}, floor_only={})
     for key, name in (("fixed", "evaluation.json"), ("blind", "blind.json"),
                       ("independent", "independent_v1.json"), ("v11", "test_v11.json"),
-                      ("confirmation", "confirmation_v11.json")):
+                      ("confirmation", "confirmation_v11.json"), ("heldout_v12", "heldout_v12.json")):
         rows = await collect(retriever, name)
         report[key] = metrics(rows, retriever.minimum, retriever.margin)
         report["floor_only"][key] = metrics(rows, retriever.minimum, None)

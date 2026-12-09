@@ -1,5 +1,11 @@
 # 本地开发与演示
 
+## V1.2 演示机
+
+本次 Windows 专属配置为前端 15185、Java 18085、Agent 18015、PostgreSQL 55449、Redis 56412。已有审计数据库 companion_audit_1209 包含 20 张知识卡。Vue 登录后显示实际 Agent 模式。隔离 Chromium 浏览器可以从本机地址验证演示。[打开伴语](http://127.0.0.1:15185/)
+
+新检出按下文准备 Docker 数据层、IDEA 的 Companion Backend、PyCharm 的 Companion Agent 与前端。演示机使用项目专属原生数据服务，prepare-ide.ps1 将所选数据库及 Redis 端口写入忽略的本机配置。真实模式需要进程可用的北京百炼密钥。
+
 12 月 9 日独立验收使用 Windows、JDK 21、Python 3.12、Vue、原生 PostgreSQL 16.9/pgvector 和专属 Redis。演示页为 http://127.0.0.1:15185 ，模式是 Mock + BGE。Java 在 18085、Agent 在 18015。此地址只在演示主机上有效。
 
 ## 新机器用 Docker 准备数据库

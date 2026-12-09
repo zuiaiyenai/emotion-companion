@@ -22,6 +22,12 @@ class Classification(BaseModel):
     risk: Literal["ordinary", "concern", "urgent"]
 
 
+class SemanticAssessment(Classification):
+    scope: Literal["self_care", "outside", "medical", "none"]
+    use_history: bool
+    need: str = Field(max_length=96)
+
+
 class Source(BaseModel):
     ref: str
     title: str

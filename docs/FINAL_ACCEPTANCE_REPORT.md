@@ -1,5 +1,11 @@
 # 伴语工程验收
 
+## V1.2 冻结验收
+
+本机 Java 43 项通过，含 PostgreSQL/Redis 集成测试，无跳过。JaCoCo 行 342/373，分支 104/129。Python 50 项、Vue 8 项通过，TypeScript、Lint 与生产构建通过。独立浏览器两条完整用户旅程通过，共 103 项。首轮注册因旧 Redis 密码不匹配失败；使用 56412 专属实例后重新执行全套通过。付费评测、浏览器验收与工程单测分别计数。
+
+首次百炼确认的意图与求助召回达到目标。候选检索指标、少量非预期引用和待审的语义质量限制最终结论。Windows 缺少可用百炼密钥，LOCAL_REAL_MODEL 为 BLOCKED。DeepSeek 缺少独立凭据。人工审核开放，PUBLIC_RELEASE 为 NO-GO。最终 SHA 复验记录与本机演示结果汇总到 V1.2 草稿 PR。[专项报告](V1_2_AGENT_QUALITY_REPORT.md) · [逐版本验收分支](https://github.com/zuiaiyenai/emotion-companion/pulls)
+
 V1.1 最终指标、分项结论和复跑入口见[专项优化报告](V1_1_OPTIMIZATION_REPORT.md)。
 
 ## V1.0 独立工程验收

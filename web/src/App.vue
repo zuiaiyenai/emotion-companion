@@ -5,6 +5,14 @@ import type { Conversation, Memory, Message, Profile } from './api'
 
 const user = ref<Profile>()
 const starting = ref(true)
+const modelMode = ref('unknown')
+async function refreshMode() {
+  try {
+    modelMode.value = (await api<{mode: string}>('/api/agent/mode')).mode
+  } catch {
+    modelMode.value = 'unknown'
+  }
+}
 const username = ref('')
 const password = ref('')
 const signingUp = ref(false)
@@ -172,6 +180,7 @@ async function authenticate() {
   try {
     user.value = await signIn(username.value.trim(), password.value, signingUp.value)
     password.value = ''
+    void refreshMode()
     await loadConversations()
     if (conversations.value[0]) await pick(conversations.value[0].id)
   } catch (cause) {
@@ -279,6 +288,7 @@ onMounted(async () => {
   window.addEventListener('companion:expired', expired)
   try {
     user.value = await api<Profile>('/api/auth/me')
+    void refreshMode()
     await loadConversations()
     if (conversations.value[0]) await pick(conversations.value[0].id)
   } catch (cause) {
@@ -371,7 +381,7 @@ onUnmounted(() => {
             @keydown="onComposerKey" />
           <button class="primary" :disabled="sending || coolingDown || running || !input.trim()">发送</button>
         </form>
-        <small>AI 文字陪伴，不提供诊断或治疗。真实模型模式会将对话上下文发给模型服务。</small>
+        <small>{{ modelMode === 'mock' ? '模拟模型（Mock）' : modelMode === 'qwen' ? '百炼真实模型 · 对话上下文会发送给模型服务' : '模型模式待确认' }} · AI 文字陪伴，不提供诊断或治疗。</small>
       </div>
     </section>
 
