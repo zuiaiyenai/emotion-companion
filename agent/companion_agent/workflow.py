@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 
 from .knowledge import Card, Retriever
 from .model import Model, explicit_danger
-from .schema import ChatInput, ChatResult, Classification, Source
+from .schema import ChatInput, ChatResult, Classification, SemanticAssessment, Source
 
 logger = logging.getLogger(__name__)
 URGENT_REPLY = ("听起来你现在非常难受，请先把自己的安全放在第一位。"
@@ -35,6 +35,14 @@ def retrieval_query(current: str, previous_user: str | None) -> str:
             and not re.match(r"^(?:换个话题|另外|对了|顺便|题外话|不过我现在)", current.lstrip())):
         return previous_user[:180] + "。" + current
     return current
+
+
+def public_need(text: str) -> str:
+    """Only pass a short public topic to the local retriever."""
+    text = text.strip()
+    if not text or len(text) > 96 or re.search(r"[<>{}@\r\n]|https?://|www\.|(?:\d[ -]?){6}", text, re.I):
+        return ""
+    return text
 
 
 class Workflow:
@@ -67,7 +75,13 @@ class Workflow:
 
     def next_node(self, state: ChatState) -> str:
         assessment = state["assessment"]
-        return "retrieve" if assessment.intent == "advice" and assessment.risk == "ordinary" else "reply"
+        if assessment.risk != "ordinary" or assessment.intent != "advice":
+            return "reply"
+        if isinstance(assessment, SemanticAssessment) and (
+            assessment.scope != "self_care" or not public_need(assessment.need)
+        ):
+            return "reply"
+        return "retrieve"
 
     async def retrieve(self, state: ChatState) -> dict:
         if self.retriever is None:
