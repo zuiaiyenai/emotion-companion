@@ -19,6 +19,10 @@ spring:
       validation-timeout: 1500
     username: ${POSTGRES_USER:companion}
     password: ${POSTGRES_PASSWORD}
+  task:
+    scheduling:
+      pool:
+        size: 2
   data:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
@@ -54,4 +58,4 @@ companion:
   agent:
     url: ${AGENT_URL:http://127.0.0.1:8010}
     token: ${AGENT_TOKEN}
-    preview-timeout: ${AGENT_PREVIEW_TIMEOUT:12s}
+    preview-timeout: ${AGENT_PREVIEW_TIMEOUT:58s}

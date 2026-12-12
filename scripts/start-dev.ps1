@@ -4,7 +4,7 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 . "$PSScriptRoot/managed-process.ps1"
 if (-not (Test-Path .artifacts/ide/dev.json)) {
-    $provider = if ($env:AGENT_PROVIDER) { $env:AGENT_PROVIDER } else { 'mock' }
+    $provider = if ($env:AGENT_PROVIDER) { $env:AGENT_PROVIDER } else { 'deepseek' }
     ./scripts/prepare-ide.ps1 -BackendPort 8080 -Provider $provider -Rag:($env:RAG_ENABLED -eq 'true')
 }
 . ./scripts/setup.ps1

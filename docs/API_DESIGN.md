@@ -5,7 +5,8 @@
 |方法和路径|输入／用途|响应|
 |---|---|---|
 |GET /api/auth/csrf|获取防伪令牌|token、headerName|
-|POST /api/auth/register|username、password|201|
+|POST /api/auth/captcha|同会话 CSRF；返回算术题 question，换题后旧题失效，有效期两分钟|200|
+|POST /api/auth/register|username（3–40 位，支持汉字）、password（7–72 位，英文和数字均必需）、confirmPassword、captchaAnswer|201|
 |POST /api/auth/login、/api/auth/logout|表单登录／退出|204|
 |GET /api/auth/me|恢复登录|用户资料或 401|
 |GET、POST /api/conversations|列出最近会话／创建|列表／201|

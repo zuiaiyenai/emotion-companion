@@ -5,7 +5,7 @@ param(
     [ValidateRange(1,65535)][int]$AgentPort=8010,
     [ValidateRange(1,65535)][int]$WebPort=5173,
     [ValidatePattern('^[a-z][a-z0-9_]+$')][string]$Database='emotion_companion',
-    [ValidateSet('mock','qwen')][string]$Provider='mock',
+    [ValidateSet('deepseek','mock','qwen')][string]$Provider='deepseek',
     [switch]$Rag
 )
 $ErrorActionPreference='Stop'

@@ -14,4 +14,10 @@ interface AccountMapper extends BaseMapper<AccountMapper.Account> {
 
     @Select("SELECT id, username, password_hash FROM app_user WHERE username = #{username}")
     Account findByUsername(String username);
+
+    @Select("SELECT id, username, password_hash FROM app_user WHERE id = #{id} FOR UPDATE")
+    Account lockById(String id);
+
+    @Select("SELECT EXISTS (SELECT 1 FROM app_user WHERE id = #{id})")
+    boolean active(String id);
 }

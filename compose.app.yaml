@@ -3,7 +3,9 @@ services:
     build: ./agent
     environment:
       AGENT_TOKEN: ${AGENT_TOKEN:?Set AGENT_TOKEN}
-      AGENT_PROVIDER: ${AGENT_PROVIDER:-mock}
+      AGENT_PROVIDER: ${AGENT_PROVIDER:-deepseek}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       RAG_ENABLED: ${RAG_ENABLED:-false}
       KNOWLEDGE_READ_DSN: postgresql://companion_retriever:${KNOWLEDGE_PASSWORD}@postgres/emotion_companion

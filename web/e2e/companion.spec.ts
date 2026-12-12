@@ -1,3 +1,4 @@
+import { fillRegistration } from './registration.mjs'
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
 
@@ -19,13 +20,38 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await screenshot('login')
   await page.getByRole('button',{name:'没有账号，注册'}).click()
   await screenshot('register')
-  const username = 'demo_' + randomUUID().slice(0,8)
-  const password = randomUUID()
+  const username = '伴语_' + randomUUID().slice(0,8)
+  const password = 'Aa1' + randomUUID().replaceAll('-', '')
   await page.getByLabel('用户名').fill(username)
-  await page.getByLabel('密码').fill(password)
+  await fillRegistration(page, password)
+  await page.getByLabel('确认密码').fill(password + 'x')
+  await page.getByRole('button', { name: '注册并登录' }).click()
+  await expect(page.getByRole('alert')).toContainText('两次输入的密码不一致')
+  await page.getByLabel('确认密码').fill(password)
   await page.getByRole('button',{name:'注册并登录'}).click()
   await expect(page.getByText('模拟模型（Mock）', { exact: false })).toBeVisible()
   const draft = '午后下楼看见一只晒太阳的小猫'
+  let disconnectedId = ''
+  await page.route('**/turns', async route => {
+    disconnectedId = route.request().postDataJSON().clientMessageId
+    await route.abort('failed')
+  }, { times: 1 })
+  let releaseHistory!: () => void
+  const heldHistory = new Promise<void>(resolve => { releaseHistory = resolve })
+  await page.route('**/messages?limit=40', async route => {
+    await heldHistory
+    await route.fulfill({ json: [] }).catch(() => {})
+  }, { times: 1 })
+  try {
+    await page.getByLabel('输入消息').fill(draft)
+    await page.getByRole('button', { name: '发送', exact: true }).click()
+    await expect(page.getByRole('alert')).toContainText('草稿已恢复')
+    await expect(page.getByLabel('输入消息')).toHaveValue(draft)
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled({ timeout: 10000 })
+  } finally {
+    releaseHistory()
+  }
+
   let rejectedId = ''
   // The backend's real saturation response is covered by the HTTP integration
   // test and load run. Here the browser receives that contract deterministically.
@@ -39,6 +65,7 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await expect(page.getByRole('alert')).toContainText('本条消息尚未受理')
   await expect(page.getByLabel('输入消息')).toHaveValue(draft)
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeDisabled()
+  expect(rejectedId).toBe(disconnectedId)
   await screenshot('service-busy')
   await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
   const retry = page.waitForRequest(r => r.url().endsWith('/turns') && r.method() === 'POST')
@@ -47,10 +74,20 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
   await page.reload()
   await expect(page.locator('article.message.user')).toHaveCount(1)
   await screenshot('casual')
-  await page.getByRole('textbox',{name:'输入消息'}).fill('明天答辩，我很紧张。')
-  await page.getByRole('button',{name:'发送',exact:true}).click()
+  let releaseProposal: () => void = () => {}
+  const pendingProposal = new Promise<void>(resolve => { releaseProposal = resolve })
+  await page.route('**/agreement-proposal', async route => {
+    await pendingProposal
+    await route.continue()
+  }, { times: 1 })
   const answer = page.getByText('你现在最在意的是哪一部分？',{exact:false})
-  await expect(answer).toBeVisible()
+  try {
+    const committed = await sendAndRead(page, '明天答辩，我很紧张。')
+    await expect(committed).toContainText('你现在最在意的是哪一部分？')
+    await expect(answer).toHaveCount(1)
+  } finally {
+    releaseProposal()
+  }
   await expect(page.getByRole('list', { name: '参考资料' })).toHaveCount(0)
   page.once('dialog', dialog => dialog.accept('合成演示会话'))
   await page.getByRole('button',{name:'重命名'}).click()
@@ -145,7 +182,7 @@ test('register, chat, rename, confirm memory, refresh, privacy, mobile and logou
     await page.getByRole('button', { name: '退出' }).click()
     await page.getByRole('button', { name: '没有账号，注册' }).click()
     await page.getByLabel('用户名').fill('other_' + randomUUID().slice(0, 8))
-    await page.getByLabel('密码').fill(randomUUID())
+    await fillRegistration(page)
     await page.getByRole('button', { name: '注册并登录' }).click()
     await page.getByRole('button', { name: '我的记忆' }).click()
     await expect(page.getByLabel('编辑记忆')).toHaveCount(0)
@@ -167,7 +204,7 @@ test('switch conversations, load older messages and stop receiving a committed r
   await page.getByRole('button', { name: '已有账号，返回登录' }).click()
   await page.getByRole('button', { name: '没有账号，注册' }).click()
   await page.getByLabel('用户名').fill('history_' + randomUUID().slice(0, 8))
-  await page.getByLabel('密码').fill(randomUUID())
+  await fillRegistration(page)
   await page.getByRole('button', { name: '注册并登录' }).click()
   const suggestion = page.getByRole('button', { name: '明天有个答辩，我有点紧张。' })
   await suggestion.click()

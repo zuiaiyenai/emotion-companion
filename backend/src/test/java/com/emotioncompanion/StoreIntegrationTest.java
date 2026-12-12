@@ -102,14 +102,14 @@ class StoreIntegrationTest {
     @Test
     void memoryChangesTakeEffectOnNextReadForTheOwner() {
         Memory m = store.createMemory(owner, new MemoryCreate("简短一点", null));
-        assertEquals(List.of("简短一点"), store.preview(conversation, owner, "你好").memories());
+        assertEquals(List.of("简短一点"), store.preview(conversation, owner, "你好").memoryCandidates().stream().map(MemoryCandidate::text).toList());
         store.updateMemory(m.id(), owner, new MemoryUpdate("慢一点", false));
-        assertTrue(store.preview(conversation, owner, "你好").memories().isEmpty());
+        assertTrue(store.preview(conversation, owner, "你好").memoryCandidates().stream().map(MemoryCandidate::text).toList().isEmpty());
         store.updateMemory(m.id(), owner, new MemoryUpdate("慢一点", true));
-        assertEquals(List.of("慢一点"), store.preview(conversation, owner, "你好").memories());
+        assertEquals(List.of("慢一点"), store.preview(conversation, owner, "你好").memoryCandidates().stream().map(MemoryCandidate::text).toList());
         assertEquals(404, assertThrows(ApiException.class, () -> store.deleteMemory(m.id(), "different-user")).status);
         store.deleteMemory(m.id(), owner);
-        assertTrue(store.preview(conversation, owner, "你好").memories().isEmpty());
+        assertTrue(store.preview(conversation, owner, "你好").memoryCandidates().stream().map(MemoryCandidate::text).toList().isEmpty());
     }
 
     @Test

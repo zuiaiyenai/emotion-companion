@@ -1,6 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.emotioncompanion.ChatMapper">
+    <select id="activeStyle" resultType="string">
+        SELECT s.features::text FROM companion_style_selection p
+        JOIN communication_style s ON s.user_id=p.user_id AND s.id=p.style_id
+        WHERE p.user_id=#{user} AND NOT p.paused AND s.confirmed
+    </select>
+    <select id="companion" resultType="com.emotioncompanion.Domain$CompanionProfile">
+        SELECT name, tone, support FROM companion_profile WHERE user_id = #{user}
+    </select>
+    <insert id="saveCompanion">
+        INSERT INTO companion_profile(user_id, name, tone, support)
+        VALUES (#{user}, #{profile.name}, #{profile.tone}, #{profile.support})
+        ON CONFLICT(user_id) DO UPDATE SET name = excluded.name, tone = excluded.tone, support = excluded.support
+    </insert>
     <select id="conversations" resultType="com.emotioncompanion.Domain$Conversation">
         SELECT id, title, updated_at FROM conversation WHERE user_id = #{user}
         ORDER BY updated_at DESC, id LIMIT 100
@@ -44,6 +57,15 @@
         SELECT m.role, m.text FROM conversation c JOIN chat_turn t ON t.conversation_id = c.id
         JOIN chat_message m ON m.turn_id = t.id
         WHERE c.id = #{id} AND c.user_id = #{user} AND t.status = 'completed'
+          AND NOT t.memory_source_hidden AND (m.role = 'user' OR NOT t.memory_reply_hidden)
+          AND NOT EXISTS (
+              SELECT 1 FROM chat_message origin
+              JOIN user_memory u ON u.source_message_id = origin.id AND u.user_id = c.user_id
+              LEFT JOIN memory_settings s ON s.user_id = u.user_id
+              WHERE origin.turn_id = t.id
+                AND (NOT u.enabled OR NOT coalesce(s.enabled, true)
+                     OR u.category = ANY(string_to_array(coalesce(s.paused, ''), ',')))
+          )
         ORDER BY t.created_at DESC, t.id DESC, CASE m.role WHEN 'assistant' THEN 0 ELSE 1 END LIMIT 12
     </select>
     <select id="turn" resultType="com.emotioncompanion.Domain$Turn">
@@ -75,31 +97,84 @@
         VALUES (#{id}, #{turn}, #{role}, #{text}, #{sources})
     </insert>
 
+<sql id="memoryView">
+        u.id, u.text, u.enabled, CASE WHEN sc.id IS NOT NULL THEN u.source_message_id END AS source_message_id,
+        u.updated_at, u.category, sc.id AS source_conversation_id, u.agreement_id
+    </sql>
+    <sql id="memorySourceJoin">
+        LEFT JOIN chat_message m ON m.id = u.source_message_id
+        LEFT JOIN chat_turn t ON t.id = m.turn_id
+        LEFT JOIN conversation sc ON sc.id=t.conversation_id AND sc.user_id=u.user_id
+    </sql>
     <select id="memories" resultType="com.emotioncompanion.Domain$Memory">
-        SELECT id, text, enabled, source_message_id, updated_at FROM user_memory
-        WHERE user_id = #{user} ORDER BY updated_at DESC, id LIMIT 200
+        SELECT <include refid="memoryView"/>
+        FROM user_memory u <include refid="memorySourceJoin"/>
+        WHERE u.user_id = #{user} ORDER BY u.updated_at DESC, u.id LIMIT 100
     </select>
-    <select id="enabledMemories" resultType="string">
-        SELECT text FROM user_memory WHERE user_id = #{user} AND enabled ORDER BY updated_at DESC, id LIMIT 8
+    <select id="enabledMemories" resultType="com.emotioncompanion.Domain$MemoryCandidate">
+        SELECT u.id, u.text, u.category FROM user_memory u
+        LEFT JOIN memory_settings s ON s.user_id = u.user_id
+        WHERE u.user_id = #{user} AND u.enabled AND coalesce(s.enabled, true)
+          AND NOT (u.category = ANY(string_to_array(coalesce(s.paused, ''), ',')))
+        ORDER BY u.updated_at DESC, u.id LIMIT 100
     </select>
     <select id="memory" resultType="com.emotioncompanion.Domain$Memory">
-        SELECT id, text, enabled, source_message_id, updated_at FROM user_memory WHERE id = #{id} AND user_id = #{user}
+        SELECT <include refid="memoryView"/>
+        FROM user_memory u <include refid="memorySourceJoin"/>
+        WHERE u.id = #{id} AND u.user_id = #{user}
     </select>
-    <select id="ownsUserMessage" resultType="boolean">
-        SELECT EXISTS (
-            SELECT 1 FROM chat_message m JOIN chat_turn t ON t.id = m.turn_id
-            JOIN conversation c ON c.id = t.conversation_id
-            WHERE m.id = #{id} AND m.role = 'user' AND c.user_id = #{user}
-        )
+    <select id="memorySettings" resultType="com.emotioncompanion.MemoryScope$StoredSettings">
+        SELECT enabled, paused FROM memory_settings WHERE user_id = #{user}
     </select>
+    <insert id="saveMemorySettings">
+        INSERT INTO memory_settings(user_id,enabled,paused) VALUES (#{user},#{enabled},#{paused})
+        ON CONFLICT (user_id) DO UPDATE SET enabled=excluded.enabled, paused=excluded.paused
+    </insert>
+    <select id="sourceConversation" resultType="string">
+        SELECT c.id FROM chat_message m JOIN chat_turn t ON t.id=m.turn_id
+        JOIN conversation c ON c.id=t.conversation_id
+        WHERE m.id=#{id} AND m.role='user' AND c.user_id=#{user}
+    </select>
+    <select id="suggestionSource" resultType="string">
+        SELECT CASE WHEN t.memory_source_hidden OR EXISTS (
+            SELECT 1 FROM user_memory u WHERE u.source_message_id=m.id AND u.user_id=c.user_id
+        ) THEN '' ELSE m.text END FROM chat_message m JOIN chat_turn t ON t.id=m.turn_id
+        JOIN conversation c ON c.id=t.conversation_id
+        WHERE m.id=#{id} AND m.role='user' AND c.user_id=#{user} AND c.id=#{conversation}
+    </select>
+    <select id="ownsAgreement" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM companion_agreement WHERE id=#{id} AND user_id=#{user})
+    </select>
+    <select id="recentMemoryTurn" resultType="com.emotioncompanion.MemoryScope$RecentTurn">
+        SELECT t.id, m.id AS user_message_id, t.used_memory_id, t.memory_source_hidden FROM chat_turn t
+        JOIN conversation c ON c.id=t.conversation_id JOIN chat_message m ON m.turn_id=t.id AND m.role='user'
+        WHERE c.id=#{conversation} AND c.user_id=#{user} AND t.status='completed'
+        ORDER BY t.created_at DESC,t.id DESC LIMIT 1
+    </select>
+    <update id="hideMemorySource">
+        UPDATE chat_turn t SET memory_source_hidden=true FROM conversation c
+        WHERE t.id=#{turn} AND c.id=t.conversation_id AND c.user_id=#{user}
+    </update>
+    <update id="hideMemorySourceMessage">
+        UPDATE chat_turn t SET memory_source_hidden=true FROM conversation c, chat_message m
+        WHERE m.id=#{message} AND m.turn_id=t.id AND c.id=t.conversation_id AND c.user_id=#{user}
+    </update>
+    <update id="recordUsedMemory">
+        UPDATE chat_turn t SET memory_reply_hidden=true, used_memory_id=(
+            SELECT u.id FROM user_memory u JOIN conversation c ON c.user_id=u.user_id
+            WHERE u.id=#{id} AND c.id=t.conversation_id AND #{mentioned}
+        ) WHERE t.id=#{turn}
+    </update>
     <insert id="insertMemory">
-        INSERT INTO user_memory(id, user_id, source_message_id, text) VALUES (#{id}, #{user}, #{source,jdbcType=VARCHAR}, #{text})
+        INSERT INTO user_memory(id,user_id,source_message_id,text,category,agreement_id)
+        VALUES (#{id},#{user},#{source,jdbcType=VARCHAR},#{text},#{category},#{agreement,jdbcType=VARCHAR})
     </insert>
     <update id="updateMemory">
-        UPDATE user_memory SET text = #{text}, enabled = #{enabled}, updated_at = now()
-        WHERE id = #{id} AND user_id = #{user}
+        UPDATE user_memory SET text=#{text}, enabled=#{enabled}, category=coalesce(#{category,jdbcType=VARCHAR}, category),
+            agreement_id=#{agreement,jdbcType=VARCHAR}, updated_at=now()
+        WHERE id=#{id} AND user_id=#{user}
     </update>
     <delete id="deleteMemory">
-        DELETE FROM user_memory WHERE id = #{id} AND user_id = #{user}
+        DELETE FROM user_memory WHERE id=#{id} AND user_id=#{user}
     </delete>
 </mapper>

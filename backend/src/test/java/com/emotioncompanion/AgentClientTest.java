@@ -14,10 +14,10 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 class AgentClientTest {
-    private static final AgentInput INPUT = new AgentInput("你好", List.of(), List.of());
+    private static final AgentInput INPUT = new AgentInput("你好", List.of(), List.of(), null);
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.CsvSource({"MockModel,mock", "QwenModel,qwen", "Other,unknown"})
+    @org.junit.jupiter.params.provider.CsvSource({"MockModel,mock", "QwenModel,qwen", "DeepSeekModel,deepseek", "DeepSeekUnconfigured,deepseek_unconfigured", "Other,unknown"})
     void exposesOnlyRecognizedProviderModes(String provider, String mode) throws Exception {
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/internal/metrics", exchange -> {
@@ -50,7 +50,7 @@ class AgentClientTest {
         try {
             var deltas = new ArrayList<String>();
             var error = assertThrows(ApiException.class, () ->
-                    client(server.getAddress().getPort(), Duration.ofSeconds(2)).stream(INPUT, deltas::add));
+                    client(server.getAddress().getPort(), Duration.ofSeconds(2)).stream(INPUT, deltas::add, deadline()));
             assertEquals("agent_disconnected", error.code);
             assertTrue(deltas.isEmpty());
         } finally {
@@ -109,7 +109,7 @@ class AgentClientTest {
         try {
             var visible = new ArrayList<String>();
             var error = assertThrows(ApiException.class, () ->
-                    client(server.getAddress().getPort(), Duration.ofSeconds(2)).stream(INPUT, visible::add));
+                    client(server.getAddress().getPort(), Duration.ofSeconds(2)).stream(INPUT, visible::add, deadline()));
             assertEquals("agent_invalid_response", error.code);
             assertTrue(visible.isEmpty());
         } finally {
@@ -146,10 +146,10 @@ class AgentClientTest {
             var client = client(server.getAddress().getPort(), Duration.ofSeconds(2));
             var visible = new ArrayList<String>();
             if ("duplicate-done".equals(fixture)) {
-                assertEquals(reply, client.stream(INPUT, visible::add));
+                assertEquals(reply, client.stream(INPUT, visible::add, deadline()));
                 assertEquals(List.of(reply.text()), visible);
             } else {
-                var error = assertThrows(ApiException.class, () -> client.stream(INPUT, visible::add));
+                var error = assertThrows(ApiException.class, () -> client.stream(INPUT, visible::add, deadline()));
                 String expected = switch (fixture) {
                     case "upstream-timeout" -> "agent_timeout";
                     case "provider-failure" -> "agent_failed";
@@ -161,7 +161,94 @@ class AgentClientTest {
         } finally { server.stop(0); }
     }
 
+    private static long deadline() {
+        return System.nanoTime() + ChatStreaming.AGENT_NANOS;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"", "{\"type\":\"delta\",\"text\":\"草稿\"}\n{\"type\":"})
+    void stalledBodyTimesOutWithoutDraftAndNextRequestSucceeds(String partial) throws Exception {
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/internal/chat/stream", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                exchange.sendResponseHeaders(200, 0);
+                if (calls.incrementAndGet() == 1) {
+                    exchange.getResponseBody().write(partial.getBytes(StandardCharsets.UTF_8));
+                    exchange.getResponseBody().flush();
+                    started.countDown();
+                    release.await(4, java.util.concurrent.TimeUnit.SECONDS);
+                } else {
+                    String events = "{\"type\":\"delta\",\"text\":\"ok\"}\n"
+                            + "{\"type\":\"done\",\"reply\":{\"text\":\"ok\",\"mode\":\"chat\",\"sources\":[],\"memoryId\":null,\"memoryMentioned\":false}}\n";
+                    exchange.getResponseBody().write(events.getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try {
+            var client = client(server.getAddress().getPort(), Duration.ofSeconds(2));
+            var visible = new ArrayList<String>();
+            var error = assertTimeoutPreemptively(Duration.ofSeconds(3), () -> assertThrows(ApiException.class,
+                    () -> client.stream(INPUT, visible::add, System.nanoTime() + Duration.ofMillis(600).toNanos())));
+            assertEquals(0, started.getCount());
+            assertEquals(504, error.status);
+            assertEquals("agent_timeout", error.code);
+            assertTrue(visible.isEmpty());
+            release.countDown();
+            assertEquals("ok", client.stream(INPUT, visible::add, deadline()).text());
+            assertEquals(List.of("ok"), visible);
+            assertEquals(2, calls.get());
+        } finally {
+            release.countDown();
+            server.stop(0);
+        }
+    }
+
     private static AgentClient client(int port, Duration timeout) {
         return new AgentClient(JsonMapper.builder().build(), URI.create("http://127.0.0.1:" + port), "test", timeout);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void validatesMemoryAgainstThisTurnBeforePreviewOrDelta(boolean authorized) throws Exception {
+        var input = new AgentInput("还记得吗", List.of(), List.of(), null,
+                List.of(new MemoryCandidate("allowed", "绘画", "interest")), null, null);
+        var reply = new AgentReply("答复", "chat", List.of(), authorized ? "allowed" : "missing", true);
+        var json = JsonMapper.builder().build();
+        var stream = json.writeValueAsString(new AgentEvent("delta", reply.text(), null, null)) + "\n"
+                + json.writeValueAsString(new AgentEvent("done", null, reply, null)) + "\n";
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/internal/chat/", exchange -> {
+            try (exchange) {
+                byte[] bytes = exchange.getRequestURI().getPath().endsWith("/stream")
+                        ? stream.getBytes(StandardCharsets.UTF_8) : json.writeValueAsBytes(reply);
+                exchange.sendResponseHeaders(200, bytes.length);
+                exchange.getResponseBody().write(bytes);
+            }
+        });
+        server.start();
+        try {
+            var visible = new ArrayList<String>();
+            var agent = client(server.getAddress().getPort(), Duration.ofSeconds(2));
+            if (authorized) {
+                assertEquals(reply, agent.preview(input));
+                assertEquals(reply, agent.stream(input, visible::add, deadline()));
+                assertEquals(List.of(reply.text()), visible);
+            } else {
+                assertAll(
+                        () -> assertEquals(502, assertThrows(ApiException.class, () -> agent.preview(input)).status),
+                        () -> assertEquals(502, assertThrows(ApiException.class,
+                                () -> agent.stream(input, visible::add, deadline())).status),
+                        () -> assertTrue(visible.isEmpty()));
+            }
+        } finally {
+            server.stop(0);
+        }
     }
 }

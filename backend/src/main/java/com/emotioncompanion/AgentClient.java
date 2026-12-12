@@ -15,6 +15,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
@@ -46,6 +50,8 @@ class AgentClient {
             return switch (json.readTree(response.body()).path("provider").asString("")) {
                 case "MockModel" -> "mock";
                 case "QwenModel" -> "qwen";
+                case "DeepSeekModel" -> "deepseek";
+                case "DeepSeekUnconfigured" -> "deepseek_unconfigured";
                 default -> "unknown";
             };
         } catch (InterruptedException error) {
@@ -61,7 +67,7 @@ class AgentClient {
             var response = http.send(request("/internal/chat/preview", "application/json", previewTimeout, input),
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             requireOk(response.statusCode());
-            return checked(json.readValue(response.body(), AgentReply.class));
+            return checkedForTurn(input, checked(json.readValue(response.body(), AgentReply.class)));
         } catch (tools.jackson.core.JacksonException invalid) {
             throw new ApiException(502, "agent_invalid_response");
         } catch (HttpTimeoutException exception) {
@@ -74,17 +80,45 @@ class AgentClient {
         }
     }
 
-    AgentReply stream(AgentInput input, DeltaSink sink) throws IOException, InterruptedException {
+    AgentReply stream(AgentInput input, DeltaSink sink, long deadlineNanos) throws IOException, InterruptedException {
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0) throw new ApiException(504, "agent_timeout");
         HttpResponse<InputStream> response;
         try {
-            response = http.send(request("/internal/chat/stream", "application/x-ndjson", Duration.ofSeconds(50), input),
+            response = http.send(request("/internal/chat/stream", "application/x-ndjson", Duration.ofNanos(remaining), input),
                     HttpResponse.BodyHandlers.ofInputStream());
+        } catch (HttpTimeoutException timeout) {
+            throw new ApiException(504, "agent_timeout");
         } catch (java.net.ConnectException unavailable) {
             throw new ApiException(503, "agent_unavailable");
         }
-        try (InputStream body = response.body();
-             BufferedReader reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
+        // ofInputStream completes at the headers. The caller owns the body and closes
+        // it on timeout or servlet cancellation, even when a partial line never ends.
+        AgentReply reply;
+        try (InputStream body = response.body()) {
             requireOk(response.statusCode());
+            var read = new FutureTask<>(() -> readReply(body));
+            Thread.startVirtualThread(read);
+            try {
+                reply = read.get(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
+            } catch (TimeoutException timeout) {
+                throw new ApiException(504, "agent_timeout");
+            } catch (ExecutionException failed) {
+                if (failed.getCause() instanceof IOException io) throw io;
+                if (failed.getCause() instanceof RuntimeException error) throw error;
+                if (failed.getCause() instanceof Error error) throw error;
+                throw new IOException(failed.getCause());
+            } finally {
+                read.cancel(true);
+            }
+        }
+        if (deadlineNanos - System.nanoTime() <= 0) throw new ApiException(504, "agent_timeout");
+        sink.accept(checkedForTurn(input, reply).text());
+        return reply;
+    }
+
+    private AgentReply readReply(InputStream body) throws IOException {
+        try (var reader = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8))) {
             String line;
             var received = new StringBuilder();
             while ((line = reader.readLine()) != null) {
@@ -104,7 +138,6 @@ class AgentClient {
                         if (!reply.text().contentEquals(received)) {
                             throw new ApiException(502, "agent_invalid_response");
                         }
-                        sink.accept(reply.text());
                         return reply;
                     }
                     case "error" -> {
@@ -122,7 +155,71 @@ class AgentClient {
         }
     }
 
-    private HttpRequest request(String path, String accept, Duration timeout, AgentInput input) {
+    MemoryScope.Suggestion detectMemory(String text) {
+        var suggestion = followup("/internal/memory/suggestion", new MemoryScope.SuggestionInput(text),
+                MemoryScope.Suggestion.class);
+        if (suggestion != null && (suggestion.text() == null || suggestion.text().isBlank()
+                || suggestion.text().length() > 300 || suggestion.category() == null
+                || !suggestion.category().matches(MemoryScope.CATEGORIES))) {
+            throw new ApiException(502, "agent_invalid_response");
+        }
+        return suggestion;
+    }
+
+    StyleProfile.Features analyzeStyle(StyleProfile.AnalysisInput input) {
+        return followup("/internal/style/analysis", input, StyleProfile.Features.class);
+    }
+
+    StyleProfile.Comparison compareStyles(StyleProfile.PreviewInput input) {
+        var result = followup("/internal/style/preview", input, StyleProfile.Comparison.class, previewTimeout);
+        if (result == null || result.variants() == null || result.variants().stream().anyMatch(java.util.Objects::isNull)
+                || !result.variants().stream().map(StyleProfile.Variant::variant).toList()
+                .equals(java.util.List.of("base", "gentle", "bright", "steady", "custom"))) {
+            throw new ApiException(502, "agent_invalid_response");
+        }
+        result.variants().forEach(variant -> checked(variant.reply()));
+        return result;
+    }
+
+    Followup.Detected detectFollowup(Followup.ProposalInput input) {
+        var result = followup("/internal/followup/proposal", input, Followup.Detected.class);
+        if (result != null && (result.content() == null || result.content().isBlank() || result.content().length() > 300)) {
+            throw new ApiException(502, "agent_invalid_response");
+        }
+        return result;
+    }
+
+    String generateFollowup(Followup.GenerateInput input) {
+        var result = followup("/internal/followup/generate", input, Followup.Generated.class);
+        if (result == null || result.text() == null || result.text().isBlank() || result.text().length() > 280) {
+            throw new ApiException(502, "agent_invalid_response");
+        }
+        return result.text();
+    }
+
+    private <T> T followup(String path, Object input, Class<T> type) {
+        return followup(path, input, type, Duration.ofSeconds(22));
+    }
+
+    private <T> T followup(String path, Object input, Class<T> type, Duration timeout) {
+        try {
+            var response = http.send(request(path, "application/json", timeout, input),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            requireOk(response.statusCode());
+            return json.readValue(response.body(), type);
+        } catch (tools.jackson.core.JacksonException invalid) {
+            throw new ApiException(502, "agent_invalid_response");
+        } catch (HttpTimeoutException timedOut) {
+            throw new ApiException(504, "agent_timeout");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new ApiException(503, "agent_unavailable");
+        } catch (IOException unavailable) {
+            throw new ApiException(503, "agent_unavailable");
+        }
+    }
+
+    private HttpRequest request(String path, String accept, Duration timeout, Object input) {
         return HttpRequest.newBuilder(base.resolve(path))
                 .timeout(timeout)
                 .header("Content-Type", "application/json")
@@ -150,6 +247,14 @@ class AgentClient {
 
     private static final Pattern REFERENCE = Pattern.compile("\\[(S[0-9]+)\\]");
     private static final Set<String> MODES = Set.of("chat", "listen", "clarify", "advice", "support");
+
+    private static AgentReply checkedForTurn(AgentInput input, AgentReply reply) {
+        if (reply.memoryId() != null && input.memoryCandidates().stream()
+                .noneMatch(item -> item.id().equals(reply.memoryId()))) {
+            throw new ApiException(502, "agent_invalid_response");
+        }
+        return reply;
+    }
 
     private static AgentReply checked(AgentReply reply) {
         if (reply == null || reply.text() == null || reply.text().isBlank() || reply.text().length() > 12_000

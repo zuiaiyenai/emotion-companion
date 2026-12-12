@@ -16,7 +16,7 @@ class RateLimitTest {
             if (disconnected) throw new RedisConnectionFailureException("synthetic disconnect");
             return null;
         });
-        var limit = new RateLimit(redis);
+        var limit = new RateLimit(redis, mock(ChatMapper.class));
         var error = assertThrows(ApiException.class, () -> limit.check("fixture", 1));
         assertEquals(503, error.status);
         assertEquals("rate_limit_unavailable", error.code);

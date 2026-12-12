@@ -33,8 +33,12 @@ class Client:
             return body if stream and status == 200 else json.loads(body) if body else None
 
     def register(self):
-        account = {"username": "smoke_" + uuid.uuid4().hex[:12], "password": uuid.uuid4().hex}
-        self.request("POST", "/api/auth/register", account, status=201)
+        account = {"username": "smoke_" + uuid.uuid4().hex[:12], "password": "Aa1" + uuid.uuid4().hex}
+        question = self.request("POST", "/api/auth/captcha")["question"]
+        left, right = question.split(" + ")
+        self.request("POST", "/api/auth/register", {
+            **account, "confirmPassword": account["password"], "captchaAnswer": str(int(left) + int(right))
+        }, status=201)
         self.request("POST", "/api/auth/login", account, status=204, form=True)
         return self.request("GET", "/api/auth/me")
 
@@ -92,7 +96,7 @@ def smoke(base, rag=False):
     assert b"event:done" in attempts[0][1] and json.loads(attempts[1][1])["code"] == "duplicate_turn"
     assert len(owner.request("GET", path + "/messages")) == 4
 
-    memory = {"text": "我更需要先被倾听", "sourceMessageId": messages[0]["id"]}
+    memory = {"text": "我更需要先被倾听", "sourceMessageId": messages[0]["id"], "confirmed": True}
     other.request("POST", "/api/memories", memory, status=404)
     saved = owner.request("POST", "/api/memories", memory, status=201)
     assert owner.request("GET", "/api/memories")[0]["enabled"]

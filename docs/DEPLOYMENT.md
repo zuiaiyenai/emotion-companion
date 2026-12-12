@@ -1,8 +1,19 @@
 # 本地开发与演示
+## DeepSeek 本机聊天
+
+本机演示和新开发配置默认使用 DeepSeek 官方 API，模型为 `deepseek-flash`。在 Agent 的私有运行环境中设置 `DEEPSEEK_API_KEY`。Windows 可运行以下 PowerShell 命令，通过隐藏输入保存到当前用户的环境变量。
+
+```powershell
+$key = Read-Host 'DeepSeek API Key' -AsSecureString
+[Environment]::SetEnvironmentVariable('DEEPSEEK_API_KEY', [Net.NetworkCredential]::new('', $key).Password, 'User')
+```
+
+从能读取新变量的终端或 PyCharm 重新启动 Agent，刷新聊天页面。缺少凭据时页面提示配置密钥，聊天接口返回 503。只将密钥提供给服务端。历史 V1.2 的质量数字对应百炼，Mock 仅供显式选择的离线测试。[官方 API 文档](https://api-docs.deepseek.com/)
+
 
 ## V1.2 演示机
 
-本次 Windows 专属配置为前端 15185、Java 18085、Agent 18015、PostgreSQL 55449、Redis 56412。已有审计数据库 companion_audit_1209 包含 20 张知识卡。Vue 登录后显示实际 Agent 模式。隔离 Chromium 浏览器可以从本机地址验证演示。[打开伴语](http://127.0.0.1:15185/)
+V1.2 验收时的 Windows 专属配置为前端 15185、Java 18085、Agent 18015、PostgreSQL 55449、Redis 56412。已有审计数据库 companion_audit_1209 包含 20 张知识卡。Vue 登录后显示实际 Agent 模式。隔离 Chromium 浏览器可以从本机地址验证演示。[打开伴语](http://127.0.0.1:15185/)
 
 新检出按下文准备 Docker 数据层、IDEA 的 Companion Backend、PyCharm 的 Companion Agent 与前端。演示机使用项目专属原生数据服务，prepare-ide.ps1 将所选数据库及 Redis 端口写入忽略的本机配置。真实模式需要进程可用的北京百炼密钥。
 
@@ -85,4 +96,4 @@ docker compose -f compose.yaml -f compose.app.yaml restart web
 
 ## V1.1 本机联调
 
-本次专项演示使用独立端口。前端为 http://127.0.0.1:15195，Java 为 18185，Agent 为 18115。Agent 使用 Mock 和本地 BGE/pgvector。百炼启用步骤见上文；本机进程、用户、机器及项目环境均缺少 DASHSCOPE_API_KEY，LOCAL_REAL_MODEL 为 BLOCKED。
+V1.1 验收时使用独立端口。前端为 http://127.0.0.1:15195，Java 为 18185，Agent 为 18115。Agent 使用 Mock 和本地 BGE/pgvector。百炼启用步骤见上文；本机进程、用户、机器及项目环境均缺少 DASHSCOPE_API_KEY，LOCAL_REAL_MODEL 为 BLOCKED。

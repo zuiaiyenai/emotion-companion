@@ -69,3 +69,26 @@ def test_personal_risk_reaches_fixed_support_offline(text):
         return [e async for e in graph.events(ChatInput(text=text))]
     reply = asyncio.run(run())[-1]["reply"]
     assert reply["mode"] == "support" and not reply["sources"]
+
+
+def test_missing_public_cards_use_context_without_memory_or_style():
+    from types import SimpleNamespace
+
+    sent = []
+
+    class Provider:
+        async def astream(self, messages, **kwargs):
+            sent.extend(messages)
+            yield SimpleNamespace(usage_metadata=None, text="是开场的时候最紧张吗？")
+
+    async def run():
+        provider = object.__new__(QwenModel)
+        provider.chat = Provider()
+        request = ChatInput(text="要上台了，有些紧张。",
+                            memoryCandidates=[{"id": "hidden", "text": "私密爱好", "category": "interest"}])
+        return [part async for part in provider.generate(request, decision(), [])]
+
+    assert asyncio.run(run()) == ["是开场的时候最紧张吗？"]
+    assert sent[-1].content == "要上台了，有些紧张。"
+    assert "不要引用来源" in sent[0].content
+    assert all("私密爱好" not in item.content and "交流风格" not in item.content for item in sent)

@@ -1,3 +1,4 @@
+import { fillRegistration } from './registration.mjs'
 // One paid browser turn in the opt-in synthetic transport workflow.
 import { chromium, expect } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
@@ -9,7 +10,7 @@ try {
   await page.goto('/')
   await page.getByRole('button', {name:'没有账号，注册'}).click()
   await page.getByLabel('用户名').fill('transport_' + randomUUID().slice(0, 8))
-  await page.getByLabel('密码').fill(randomUUID())
+  await fillRegistration(page)
   await page.getByRole('button', {name:'注册并登录'}).click()
   await expect(page.getByText('百炼真实模型', {exact:false})).toBeVisible()
   await page.getByLabel('输入消息').fill('等下要在小组面前发言，我有点紧张。能陪我用身边的感官做个回到当下的小练习吗？')
