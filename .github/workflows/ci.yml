@@ -49,7 +49,7 @@ jobs:
           if curl -fsS --max-time 10 https://repo.maven.apache.org/maven2/org/springframework/boot/spring-boot-starter-parent/4.1.0/spring-boot-starter-parent-4.1.0.pom -o /dev/null; then
             mvn -B -ntp -f backend/pom.xml clean verify
           else
-            mvn -B -ntp -s infra/maven-central-mirror.xml -f backend/pom.xml clean verify
+            mvn -B -ntp -s backend/maven-central-mirror.xml -f backend/pom.xml clean verify
           fi
       - name: Agent tests
         working-directory: agent
