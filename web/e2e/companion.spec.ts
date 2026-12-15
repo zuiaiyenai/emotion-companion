@@ -238,14 +238,15 @@ test('switch conversations, load older messages and stop receiving a committed r
   // Pause the delivery after the real API has committed, then use the actual stop button.
   let release!: () => void
   let stored!: () => void
+  let delivery!: Promise<void>
   const held = new Promise<void>(resolve => { release = resolve })
   const committed = new Promise<void>(resolve => { stored = resolve })
   await page.route('**/turns', async route => {
     const response = await route.fetch()
     expect(await response.text()).toContain('event:done')
+    delivery = held.then(() => route.fulfill({ response }))
     stored()
-    await held
-    await route.fulfill({ response })
+    await delivery
   }, { times: 1 })
   await page.getByLabel('输入消息').fill('合成停止接收')
   await page.getByRole('button', { name: '发送', exact: true }).click()
@@ -254,6 +255,12 @@ test('switch conversations, load older messages and stop receiving a committed r
     await page.getByRole('button', { name: '停止接收回复' }).click()
     await expect(page.getByRole('alert')).toContainText('已停止接收')
   } finally { release() }
+  // The abort notice precedes send()'s history sync. Drain the intercepted
+  // request and verify the committed turn before starting another navigation.
+  await delivery
+  await expect(page.getByRole('button', { name: '停止接收回复' })).toHaveCount(0)
+  await expect(page.locator('article.message.user').last()).toContainText('合成停止接收')
+  await expect(page.locator('article.message').last()).toHaveClass(/assistant/)
   await page.reload()
   await expect(page.locator('article.message.user').last()).toContainText('合成停止接收')
   await expect(page.locator('article.message').last()).toHaveClass(/assistant/)
