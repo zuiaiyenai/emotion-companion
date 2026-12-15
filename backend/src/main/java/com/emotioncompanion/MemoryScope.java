@@ -30,7 +30,18 @@ final class MemoryScope {
     record SuggestionInput(String text) {}
     record Suggestion(String text, String category) {}
 
-    static String category(String category) { return category == null ? "other" : category; }
+    // Legacy clients omitted the category. Keep a narrow allow-list, never infer from a topic alone.
+    private static final java.util.regex.Pattern LISTENING = java.util.regex.Pattern.compile(
+            "我(?:更)?需要(?:你)?(?:先)?(?:被倾听|听我说|听我讲)[。！!]*");
+
+    static String category(String category, String text) {
+        if (category != null) return category;
+        return LISTENING.matcher(text.strip()).matches() ? "preference" : "other";
+    }
+
+    static boolean legacyListening(Domain.MemoryCandidate item) {
+        return "other".equals(item.category()) && LISTENING.matcher(item.text().strip()).matches();
+    }
 
     static String forgetTarget(String text) {
         String request = normalize(text);

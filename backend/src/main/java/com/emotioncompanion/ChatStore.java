@@ -147,7 +147,7 @@ class ChatStore {
         if (db.memoryCount(userId) >= 100) {
             throw new ApiException(409, "memory_limit");
         }
-        db.insertMemory(id, userId, body.text().strip(), source, MemoryScope.category(body.category()), body.agreementId());
+        db.insertMemory(id, userId, body.text().strip(), source, MemoryScope.category(body.category(), body.text()), body.agreementId());
         return db.memory(id, userId);
     }
 
@@ -223,6 +223,11 @@ class ChatStore {
 
     private AgentInput request(String id, String userId, String text) {
         var candidates = db.enabledMemories(userId);
+        // SQL already enforces the stored category. Older records must also respect a preference pause.
+        if (candidates.stream().anyMatch(MemoryScope::legacyListening)
+                && memorySettings(userId).pausedCategories().contains("preference")) {
+            candidates = candidates.stream().filter(item -> !MemoryScope.legacyListening(item)).toList();
+        }
         var prior = candidates.isEmpty() ? null : db.recentMemoryTurn(id, userId);
         return new AgentInput(text.strip(), oldestFirst(db.context(id, userId)), List.of(), db.companion(userId),
                 candidates, prior == null ? null : prior.usedMemoryId(), activeStyle(userId));

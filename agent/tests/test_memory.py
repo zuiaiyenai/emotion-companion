@@ -130,3 +130,21 @@ def test_other_category_recalls_legacy_conversation_preference_after_edit():
     request = ChatInput(text="你记得我的偏好吗？", memoryCandidates=[different_topic, preference])
     assert select_memory(request, ORDINARY) == preference
     assert select_memory(request.model_copy(update={"memoryCandidates": [different_topic]}), ORDINARY) is None
+
+
+@pytest.mark.parametrize("phrase", ["我更需要先被倾听", "我需要你先听我说。", "我更需要先听我讲！"])
+def test_legacy_listening_recall_preserves_order_and_explicit_categories(phrase):
+    assert suggest(phrase).category == "preference"
+    old = MemoryCandidate(id="legacy", text=phrase, category="other")
+    explicit = old.model_copy(update={"id": "explicit", "category": "goal"})
+    prompt = ChatInput(text="你记得我的偏好吗？", memoryCandidates=[explicit, ART, old])
+    assert select_memory(prompt, ORDINARY) == old
+    assert select_memory(prompt.model_copy(update={"text": "不要记住我的偏好"}), ORDINARY) is None
+    assert select_memory(prompt.model_copy(update={"memoryCandidates": [explicit, ART]}), ORDINARY) is None
+
+
+@pytest.mark.parametrize("text", ["我需要先买书", "我需要先被倾听吗？", "我更需要先被倾听，不要记住", "他需要先被倾听"])
+def test_other_records_do_not_become_preferences(text):
+    assert suggest(text) is None
+    item = MemoryCandidate(id="unrelated", text=text, category="other")
+    assert select_memory(ChatInput(text="你记得我的偏好吗？", memoryCandidates=[item]), ORDINARY) is None

@@ -68,6 +68,34 @@ class ControlledMemoryIntegrationTest {
     }
 
     @Test
+    void listeningPreferencesRespectBothLegacyAndCurrentPrivacyBoundaries() {
+        String sibling = store.createConversation(owner, "跨会话偏好").id();
+        String foreign = store.createConversation(other, "隔离").id();
+        String text = "我更需要先被倾听";
+        String question = "你记得我的偏好吗？";
+        var current = store.createMemory(owner, new MemoryCreate(text, null, null, null, true));
+        assertEquals("preference", current.category());
+        assertEquals(current.id(), store.preview(sibling, owner, question).memoryCandidates().getFirst().id());
+        assertTrue(store.preview(foreign, other, question).memoryCandidates().isEmpty());
+        assertEquals(404, assertThrows(ApiException.class, () -> store.preview(sibling, other, question)).status);
+        store.deleteMemory(current.id(), owner);
+        assertTrue(store.preview(sibling, owner, question).memoryCandidates().isEmpty());
+
+        var old = store.createMemory(owner, new MemoryCreate(text, null, "other", null, true));
+        assertEquals("other", old.category());
+        for (String category : List.of("preference", "other")) {
+            store.saveMemorySettings(owner, new MemoryScope.Settings(true, List.of(category)));
+            assertTrue(store.preview(sibling, owner, question).memoryCandidates().isEmpty());
+        }
+        store.saveMemorySettings(owner, new MemoryScope.Settings(true, List.of()));
+        assertEquals(old.id(), store.preview(sibling, owner, question).memoryCandidates().getFirst().id());
+        store.updateMemory(old.id(), owner, new MemoryUpdate(text, false));
+        assertTrue(store.preview(sibling, owner, question).memoryCandidates().isEmpty());
+        assertEquals("other", MemoryScope.category(null, "我更需要先被倾听吗？"));
+        assertEquals("goal", MemoryScope.category("goal", text));
+    }
+
+    @Test
     void hardDeletionRemovesCandidatesAndCutsOffSourceAndDerivedReplies() {
         var message = send("我很喜欢画蓝鲸。", "上次你说喜欢画蓝鲸", null, false);
         var saved = store.createMemory(owner, new MemoryCreate("我喜欢画蓝鲸", message, "interest", null, true));

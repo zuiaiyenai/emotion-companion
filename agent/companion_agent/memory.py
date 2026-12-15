@@ -12,6 +12,7 @@ RECALL = re.compile(r"记得.{0,12}(?:偏好|喜欢|喜好|爱好|兴趣|目标|
 RECALL_CATEGORY = re.compile(r"记得我(?:的|具体|平时|最|一直)?(偏好|喜好|爱好|兴趣|目标|喜欢什么)(?:吗|么)?[？?。]*$")
 CATEGORIES = {"偏好": "preference", "喜好": "preference", "爱好": "interest", "兴趣": "interest",
               "目标": "goal", "喜欢什么": "interest"}
+LISTENING = re.compile(r"我(?:更)?需要(?:你)?(?:先)?(?:被倾听|听我说|听我讲)[。！!]*")
 LEGACY_PREFERENCE = re.compile(
     r"^我(?:喜欢|更喜欢|想要).*(?:回应|口吻|说话方式|聊天方式)"
     r"|^我(?:希望|更喜欢)(?:你|我们)?(?:先|只)(?:聊(?:聊)?感受|听我(?:说|讲)|说重点|说结论)"
@@ -46,6 +47,8 @@ def suggest(text: str) -> Suggestion | None:
     category: Category | Literal["unknown"] = next(
         (name for name, cue in STABLE.items() if cue.match(value)), "unknown"
     )
+    if LISTENING.fullmatch(value):
+        category = "preference"
     if not explicit and category == "unknown":
         return None
     value = value.encode("utf-16-le")[:600].decode("utf-16-le", errors="ignore").strip()
@@ -66,7 +69,7 @@ def terms(text: str) -> set[str]:
 def memory_category(item: MemoryCandidate) -> Category:
     if item.category != "other":
         return item.category
-    if LEGACY_PREFERENCE.search(item.text):
+    if LISTENING.fullmatch(item.text.strip()) or LEGACY_PREFERENCE.search(item.text):
         return "preference"
     return next((name for name, pattern in STABLE.items() if pattern.match(item.text)), "other")
 
@@ -86,7 +89,7 @@ def recalled_memory(request: ChatInput) -> MemoryCandidate | None:
 
 
 def select_memory(request: ChatInput, assessment: Classification) -> MemoryCandidate | None:
-    if not request.memoryCandidates or assessment.risk != "ordinary":
+    if not request.memoryCandidates or assessment.risk != "ordinary" or WITHDRAWAL.search(request.text):
         return None
     if isinstance(assessment, SemanticAssessment) and assessment.scope == "medical":
         return None
