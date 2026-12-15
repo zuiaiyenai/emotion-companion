@@ -1,0 +1,9 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Companion Backend" type="Application" factoryName="Application">
+    <option name="MAIN_CLASS_NAME" value="com.emotioncompanion.CompanionApplication" />
+    <module name="companion-backend" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
+    <option name="PROGRAM_PARAMETERS" value="--spring.config.location=classpath:/application.yml,file:../.artifacts/ide/backend.properties --spring.config.additional-location= --spring.profiles.active=default --server.port=${companion.ide.port} --management.server.port=${companion.ide.port}" />
+    <method v="2"><option name="Make" enabled="true" /></method>
+  </configuration>
+</component>

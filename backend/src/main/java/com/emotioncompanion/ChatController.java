@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -30,6 +31,11 @@ class ChatController {
         return Map.of("status", "ok");
     }
 
+    @GetMapping("/api/agent/mode")
+    Map<String, String> agentMode() {
+        return Map.of("mode", agent.mode());
+    }
+
     @GetMapping("/api/conversations")
     List<Conversation> conversations(Principal principal) {
         return store.conversations(principal.getName());
@@ -41,6 +47,11 @@ class ChatController {
         return store.createConversation(principal.getName(), request.title());
     }
 
+    @PutMapping("/api/conversations/{id}")
+    Conversation rename(Principal principal, @PathVariable String id, @Valid @RequestBody ConversationRequest request) {
+        return store.renameConversation(id, principal.getName(), request.title());
+    }
+
     @DeleteMapping("/api/conversations/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(Principal principal, @PathVariable String id) {
@@ -48,13 +59,15 @@ class ChatController {
     }
 
     @GetMapping("/api/conversations/{id}/messages")
-    List<Message> messages(Principal principal, @PathVariable String id) {
-        return store.messages(id, principal.getName());
+    List<Message> messages(Principal principal, @PathVariable String id,
+                           @RequestParam(defaultValue = "200") int limit,
+                           @RequestParam(defaultValue = "0") int offset) {
+        return store.messages(id, principal.getName(), limit, offset);
     }
 
     @PostMapping("/api/conversations/{id}/preview")
     AgentReply preview(Principal principal, @PathVariable String id, @Valid @RequestBody Prompt prompt) {
-        limits.check("preview:" + principal.getName(), 15);
+        limits.checkOwner("preview", principal.getName(), 15);
         return agent.preview(store.preview(id, principal.getName(), prompt.text()));
     }
 
@@ -65,8 +78,46 @@ class ChatController {
 
     @PostMapping(value = "/api/conversations/{id}/turns", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     SseEmitter send(Principal principal, @PathVariable String id, @Valid @RequestBody Send message) {
-        limits.check("chat:" + principal.getName(), 15);
-        return streaming.start(store.begin(id, principal.getName(), message));
+        limits.checkOwner("chat", principal.getName(), 15);
+        return streaming.start(id, principal.getName(), message);
+    }
+
+    @GetMapping("/api/companion")
+    ResponseEntity<CompanionProfile> companion(Principal principal) {
+        var profile = store.companion(principal.getName());
+        return profile == null ? ResponseEntity.noContent().build()
+                : ResponseEntity.ok(profile);
+    }
+
+    @PutMapping("/api/companion")
+    CompanionProfile saveCompanion(Principal principal, @Valid @RequestBody CompanionProfile profile) {
+        store.saveCompanion(principal.getName(), profile);
+        return profile;
+    }
+
+    @GetMapping("/api/memory-settings")
+    MemoryScope.Settings memorySettings(Principal principal) {
+        return store.memorySettings(principal.getName());
+    }
+
+    @PutMapping("/api/memory-settings")
+    MemoryScope.Settings saveMemorySettings(Principal principal, @Valid @RequestBody MemoryScope.Settings settings) {
+        return store.saveMemorySettings(principal.getName(), settings);
+    }
+
+    @PostMapping("/api/conversations/{id}/memory-suggestion")
+    ResponseEntity<MemoryScope.Suggestion> suggestMemory(Principal principal, @PathVariable String id,
+                                            @Valid @RequestBody MemoryScope.SuggestionRequest body) {
+        String owner = principal.getName();
+        limits.checkOwner("memory-suggestion", owner, 25);
+        String source = store.suggestionSource(id, owner, body.sourceMessageId());
+        var settings = store.memorySettings(owner);
+        if (source.isBlank() || !settings.enabled()) return ResponseEntity.noContent().build();
+        var suggestion = agent.detectMemory(source);
+        if (suggestion == null || settings.pausedCategories().contains(suggestion.category())) {
+            return ResponseEntity.noContent().build();
+        }
+        return ResponseEntity.ok(suggestion);
     }
 
     @GetMapping("/api/memories")

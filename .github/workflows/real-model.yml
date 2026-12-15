@@ -2,8 +2,12 @@ name: Manual Bailian acceptance
 on:
   workflow_dispatch:
     inputs:
+      transport:
+        description: Run one additional live conversation through the Java SSE endpoint
+        default: false
+        type: boolean
       count:
-        description: "Synthetic evaluation cases after the connection probe (0 to 62)"
+        description: "Synthetic cases (0 to 62), or baseline/confirmation/final for the capped Agent suites"
         default: '0'
         required: true
 permissions:
@@ -17,16 +21,26 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - name: Check exclusive dispatch budgets
+        env:
+          CASE_COUNT: ${{ inputs.count }}
+          TRANSPORT: ${{ inputs.transport }}
+        run: |
+          if [[ "$TRANSPORT" == true && "$CASE_COUNT" != 0 ]]; then exit 2; fi
       - name: Verify configuration and Beijing qwen-plus connection
+        if: inputs.count != 'baseline' && inputs.count != 'confirmation' && inputs.count != 'final'
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           CASE_COUNT: ${{ inputs.count }}
+          TRANSPORT: ${{ inputs.transport }}
         run: |
           python - <<'PY'
           import json, os, sys
           from urllib.error import HTTPError
           from urllib.request import Request, urlopen
           count = int(os.environ["CASE_COUNT"])
+          if os.getenv("TRANSPORT") == "true" and count != 0:
+              sys.exit("Choose count=0 for transport, or transport=false for the quality suite")
           if not 0 <= count <= 62:
               sys.exit("Invalid scenario budget")
           key = os.getenv("DASHSCOPE_API_KEY")
@@ -61,13 +75,63 @@ jobs:
           export KNOWLEDGE_READ_DSN="postgresql://companion_retriever:$KNOWLEDGE_PASSWORD@127.0.0.1:55432/emotion_companion"
           echo "KNOWLEDGE_READ_DSN=$KNOWLEDGE_READ_DSN" >> "$GITHUB_ENV"
           KNOWLEDGE_WRITE_DSN="postgresql://companion:$POSTGRES_PASSWORD@127.0.0.1:55432/emotion_companion" python -m companion_agent.seed_knowledge
+      - name: Run bounded synthetic Agent benchmark
+        if: (inputs.count == 'baseline' || inputs.count == 'confirmation' || inputs.count == 'final') && !inputs.transport
+        working-directory: agent
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          SUITE: ${{ inputs.count }}
+        run: python -m companion_agent.scenario_eval --provider qwen --suite "$SUITE" --output ../.artifacts/real-model.json
       - name: Evaluate synthetic conversations
-        if: inputs.count != '0'
+        if: inputs.count != '0' && inputs.count != 'baseline' && inputs.count != 'confirmation' && inputs.count != 'final'
         working-directory: agent
         env:
           DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
           CASE_COUNT: ${{ inputs.count }}
         run: python -m companion_agent.quality --provider qwen --limit "$CASE_COUNT" --output ../.artifacts/real-model.json
+      - name: Build an isolated chat stack
+        if: inputs.transport
+        run: |
+          for key in POSTGRES_PASSWORD KNOWLEDGE_PASSWORD REDIS_PASSWORD AGENT_TOKEN; do
+            value=$(openssl rand -hex 32)
+            echo "::add-mask::$value"
+            echo "$key=$value" >> "$GITHUB_ENV"
+            export "$key=$value"
+          done
+          docker compose -f compose.yaml -f compose.app.yaml build
+      - name: Validate a real model reply through the frontend proxy and database
+        if: inputs.transport
+        env:
+          DASHSCOPE_API_KEY: ${{ secrets.DASHSCOPE_API_KEY }}
+          AGENT_PROVIDER: qwen
+          RAG_ENABLED: 'true'
+        run: |
+          compose=(docker compose -f compose.yaml -f compose.app.yaml)
+          "${compose[@]}" up -d --no-build --wait --wait-timeout 180
+          curl -fsS --retry 40 --retry-all-errors --retry-delay 2 http://127.0.0.1:5173/api/auth/csrf -o /dev/null
+          "${compose[@]}" exec -T -e KNOWLEDGE_WRITE_DSN="postgresql://companion:$POSTGRES_PASSWORD@postgres/emotion_companion" agent python -m companion_agent.seed_knowledge
+          python scripts/real-chat-smoke.py
+          mkdir -p .artifacts
+          "${compose[@]}" exec -T agent python -c 'import os,urllib.request as u; print(u.urlopen(u.Request("http://localhost:8010/internal/metrics", headers={"Authorization":"Bearer "+os.environ["AGENT_TOKEN"]})).read().decode())' > .artifacts/http-real-agent.json
+      - uses: actions/setup-node@v5
+        if: inputs.transport
+        with:
+          node-version: '22'
+      - name: Measure the first visible validated text in Chromium
+        if: inputs.transport
+        working-directory: web
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          node e2e/real-sse.mjs
+          docker compose -f ../compose.yaml -f ../compose.app.yaml exec -T agent python -c 'import os,urllib.request as u; print(u.urlopen(u.Request("http://localhost:8010/internal/metrics", headers={"Authorization":"Bearer "+os.environ["AGENT_TOKEN"]})).read().decode())' > ../.artifacts/browser-real-agent-total.json
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.transport
+        with:
+          name: real-sse-evidence
+          include-hidden-files: true
+          path: |
+            .artifacts/*-real*.json
       - uses: actions/upload-artifact@v4
         if: always() && inputs.count != '0'
         with:
